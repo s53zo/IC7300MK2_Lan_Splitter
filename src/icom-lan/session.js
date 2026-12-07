@@ -73,6 +73,7 @@ class IcomSession extends EventEmitter {
     if (this.connected) return Promise.resolve();
     if (this.openPromise) return this.openPromise;
     this.stopped = false;
+    this.previouslyReady = false;
     this.openPromise = new Promise((resolve, reject) => { this.resolveOpen = resolve; this.rejectOpen = reject; });
     this.begin().catch((err) => this.fail(err));
     return this.openPromise;
@@ -153,7 +154,7 @@ class IcomSession extends EventEmitter {
   controlPayload(p) {
     if (p.length === 96 && !this.authId) {
       if (p.readUInt16LE(26) !== this.requestId) return;
-      if (p.readUInt32BE(48) !== 0) { this.fail(new Error('Radio rejected Icom LAN credentials'), false); return; }
+      if (p.readUInt32BE(48) !== 0) { this.fail(new Error('Radio rejected Icom LAN credentials'), this.previouslyReady); return; }
       this.authId = Buffer.from(p.subarray(26, 32));
       this.sendAuth(2);
       this.renew();
@@ -196,7 +197,7 @@ class IcomSession extends EventEmitter {
       if (p[48] === 0xff && p[49] === 0xff && p[50] === 0xff) {
         // MK2 can send late teardown status on the new association after
         // granting streams; wfview/AetherSDR ignore that post-grant shape.
-        if (!this.granted) this.fail(new Error('Icom LAN authentication failed'), false);
+        if (!this.granted) this.fail(new Error('Icom LAN authentication failed'), this.previouslyReady);
       } else if (p.readUIntLE(48, 3) === 0 && p[64] === 1) this.fail(new Error('Radio ended Icom LAN session'));
     }
   }
@@ -228,6 +229,8 @@ class IcomSession extends EventEmitter {
   }
 
   confirmReady() {
+    // During recovery the radio may reject a login while its old session expires.
+    this.previouslyReady = true;
     this.attempts = 0;
     this.status('connected');
   }
