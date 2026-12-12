@@ -47,6 +47,12 @@ async function run() {
         web = createWebServer({ controller, host: '127.0.0.1', port: 0, tls, assets: loadAssets(),
             getCredentials: () => controller.firstRun ? { username: 'setup', password: setupToken, setupRequired: true }
                 : { username: controller.values.ICOM_USERNAME, password: controller.password, setupRequired: false } });
+        const dispatch = web.dispatch.bind(web);
+        let fieldAttempts = 0;
+        web.dispatch = async (action, payload) => {
+            if (action === 'fields' && ++fieldAttempts === 1) throw new Error('Temporary schema failure');
+            return dispatch(action, payload);
+        };
         await web.start(); const origin = `https://127.0.0.1:${web.address().port}`;
         const fingerprint = new X509Certificate(tls.cert).fingerprint256;
         session.defaultSession.setCertificateVerifyProc((request, callback) => {
@@ -77,6 +83,11 @@ async function run() {
         window.setSize(640, 720); await capture('01a-narrow-login'); assert.equal(await js('document.documentElement.scrollWidth <= window.innerWidth'), true); window.setSize(1120, 800);
         await js(`document.getElementById('setup-token').value=${JSON.stringify(setupToken)}`); await click('sign-in');
         await until(() => js('window.uiReady === true'), 'authenticated first-run interface');
+        assert.equal(fieldAttempts, 2);
+        assert.equal(await js("document.getElementById('ICOM_PASSWORD').getAttribute('aria-describedby')"), 'ICOM_PASSWORD-description');
+        await nav('cache'); await click('configure-query-cache');
+        assert.equal(await js("document.activeElement === document.querySelector('#per-command-settings summary')"), true);
+        await js("document.getElementById('per-command-settings').open=false");
         assert.equal(controller.firstRun, true);
         assert.equal(await js('document.cookie'), '', 'session cookie must be HttpOnly');
         assert.equal(await js('localStorage.length + sessionStorage.length'), 0, 'browser must not persist credentials/tokens');
@@ -145,9 +156,12 @@ async function run() {
             await nav('dashboard'); window.setSize(640, 720); await capture('05-narrow-browser');
             assert.equal(await js('document.documentElement.scrollWidth <= window.innerWidth'), true); window.setSize(1120, 800);
             const downloaded = path.join(output, 'diagnostics.json');
+            await fs.rm(downloaded, { force: true });
             window.webContents.session.on('will-download', (_event, item) => item.setSavePath(downloaded));
             await nav('diagnostics'); await click('export-report'); await until(async () => { try { return (await fs.stat(downloaded)).size > 0; } catch { return false; } }, 'browser diagnostic download');
-            assert.equal((await fs.readFile(downloaded, 'utf8')).includes('testpass'), false);
+            const report = await fs.readFile(downloaded, 'utf8');
+            assert.equal(report.includes('testpass'), false);
+            assert.equal(JSON.parse(report).connection.connectedUpstreamSessions, 1);
             peers[0].sendCiv(frame(0x1c, [0, 1], 0xe1)); await until(() => controller.getState().txActive && radio.ptt, 'synthetic TX');
             await nav('dashboard'); await click('stop-button'); await until(() => js("document.getElementById('confirm-dialog').open"), 'TX stop confirmation'); await capture('06-tx-stop-confirmation');
             await click('confirm-cancel'); assert.equal(radio.ptt, true); assert.equal(controller.getState().running, true);

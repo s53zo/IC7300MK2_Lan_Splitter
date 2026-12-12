@@ -249,6 +249,8 @@ class TerminalApp {
         this.draw();
     }
     async save() {
+        if (this.saving) return;
+        this.saving = true;
         try {
             await this.controller.saveSettings({ ...this.draft });
             this.dirty = false; this.state = this.controller.getState(); this.loadDraft();
@@ -260,7 +262,7 @@ class TerminalApp {
             // A newly entered password may not be in the saved-secret set.
             if (this.draft.ICOM_PASSWORD) message = String(message).split(this.draft.ICOM_PASSWORD).join('[redacted]');
             this.message = safe(message);
-        }
+        } finally { this.saving = false; }
         this.draw();
     }
     async defaults() {
@@ -312,6 +314,7 @@ class TerminalApp {
             this.draw(); return;
         }
         if (this.view === 3) {
+            if (this.saving) { this.message = 'Saving settings. Wait for the save to finish before editing.'; this.draw(); return; }
             if (key.name === 's') { await this.save(); return; }
             if (key.name === 'd') { await this.defaults(); return; }
             if (key.name === 'return' || key.name === 'enter' || key.name === 'space') {

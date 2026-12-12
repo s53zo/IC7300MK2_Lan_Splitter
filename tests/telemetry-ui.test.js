@@ -58,3 +58,15 @@ test('telemetry UI marks absent and global-disabled status without inventing sam
     assert.match(paused.rows[0], /Not shared.*Paused/);
     assert.doesNotMatch(fs.readFileSync(path.join(__dirname, '../desktop/index.html'), 'utf8'), /Radio queries avoided|Cache savings|Less work for your radio/);
 });
+
+test('graph peak reports measured values independent of axis scaling', () => {
+    const historyCode = source.slice(source.indexOf('function renderHistory('), source.indexOf('function renderEvents('));
+    for (const rate of [null, 0, 0.3, 10]) {
+        let caption;
+        vm.runInNewContext(historyCode + '\nrenderHistory(history);', {
+            history: rate === null ? [] : [{ requestsPerSecond: rate, radioPerSecond: 0 }],
+            byId: () => ({ setAttribute() {} }), text: (_, value) => { caption = value; }, number: Number, decimal: String,
+        });
+        assert.ok(caption.startsWith(rate === null ? 'The graph will begin' : 'Peak ' + rate + ' / s'));
+    }
+});

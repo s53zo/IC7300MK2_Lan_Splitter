@@ -88,7 +88,9 @@ byId('stop-button').addEventListener('click', () => action('stop'));
 byId('reconnect-button').addEventListener('click', reconnect);
 byId('apply-settings').addEventListener('click', reconnect);
 byId('configure-query-cache').addEventListener('click', () => {
-    view('settings'); byId('per-command-settings').open = true; byId('per-command-settings').scrollIntoView({ block: 'start' });
+    view('settings'); byId('per-command-settings').open = true;
+    byId('per-command-settings').querySelector('summary').focus();
+    byId('per-command-settings').scrollIntoView({ block: 'start' });
 });
 byId('reset-statistics').addEventListener('click', async () => {
     if (!await confirmAction({ title: 'Reset statistics?', description: 'Clear counters, timing summaries and graphs? Connections, settings, cached values and polling stay unchanged.', accept: 'Reset statistics' })) return;
@@ -105,8 +107,9 @@ function renderControls() {
     byId('stop-button').disabled = busy || pendingActions.has('stop') || !active;
     byId('reconnect-button').disabled = busy || pendingActions.has('reconnect') || !active;
     byId('apply-settings').disabled = busy || pendingActions.has('reconnect');
-    byId('save-settings').disabled = busy;
-    byId('test-connection').disabled = busy || pendingActions.has('start') || pendingActions.has('reconnect');
+    byId('restore-defaults').disabled = busy || !initialized;
+    byId('save-settings').disabled = busy || !initialized;
+    byId('test-connection').disabled = busy || !initialized || pendingActions.has('start') || pendingActions.has('reconnect');
 }
 function render(next) {
     if (!next) return;
@@ -222,10 +225,10 @@ function renderTtls(ttls) {
     }
 }
 function renderHistory(history) {
-    const samples = history.slice(-900), max = Math.max(1, ...samples.flatMap((s) => [number(s.requestsPerSecond), number(s.radioPerSecond)]));
-    const points = (key) => samples.map((s, i) => `${samples.length < 2 ? 0 : i / (samples.length - 1) * 640},${175 - number(s[key]) / max * 155}`).join(' ');
+    const samples = history.slice(-900), peak = Math.max(0, ...samples.flatMap((s) => [number(s.requestsPerSecond), number(s.radioPerSecond)]));
+    const points = (key) => samples.map((s, i) => `${samples.length < 2 ? 0 : i / (samples.length - 1) * 640},${175 - number(s[key]) / Math.max(1, peak) * 155}`).join(' ');
     byId('requests-line').setAttribute('points', points('requestsPerSecond')); byId('radio-line').setAttribute('points', points('radioPerSecond'));
-    text('graph-caption', samples.length ? `Peak ${decimal(max)} / s · ${samples.length} samples. Radio traffic includes scheduled sampling, fresh safety polls and uncached commands. History clears when you close the app.` : 'The graph will begin when the splitter connects.');
+    text('graph-caption', samples.length ? `Peak ${decimal(peak)} / s · ${samples.length} samples. Radio traffic includes scheduled sampling, fresh safety polls and uncached commands. History clears when you close the app.` : 'The graph will begin when the splitter connects.');
 }
 function renderEvents(events) {
     const root = byId('event-list'); root.replaceChildren(); byId('events-empty').hidden = events.length > 0;
@@ -272,7 +275,10 @@ function renderFields() {
             const clear = element('button', 'Clear', 'button button-quiet'); clear.type = 'button'; clear.addEventListener('click', () => { input.value = ''; });
             line.append(input, browse, clear); wrapper.append(line);
         } else wrapper.append(input);
-        wrapper.append(element('small', field.key === 'ICOM_BIND_ADDRESS' ? 'Choose the network adapter your radio clients will use to reach this computer.' : field.description || ''));
+        const description = element('small', field.key === 'ICOM_BIND_ADDRESS' ? 'Choose the network adapter your radio clients will use to reach this computer.' : field.description || '');
+        description.id = field.key + '-description';
+        input.setAttribute('aria-describedby', description.id);
+        wrapper.append(description);
         if (basic.has(field.key)) byId('basic-fields').append(wrapper);
         else if (command || field.group === 'Per-command cache') byId('per-command-fields').append(wrapper);
         else {
@@ -285,19 +291,21 @@ function renderFields() {
     text('credential-note', settings.credentialProtection || 'Your password is saved locally and excluded from diagnostic reports.');
 }
 async function save(connect = false) {
-    if (busy) return;
+    if (busy || !initialized) return;
     const values = Object.fromEntries(fields.map((field) => [field.key, byId(field.key).value]));
     busy = true; renderControls();
+    byId('settings-form').inert = true;
     try {
         const result = await request('save', values); settings = await request('settings'); renderFields();
         render(result); message(state.running ? 'Settings saved. Your current connection is unchanged.' : 'Settings saved on this computer.'); text('settings-status', 'Saved');
+        byId('settings-form').inert = false;
         busy = false; renderControls();
         if (connect) {
             if (state.running || state.connecting) await reconnect();
             else { await action('start'); if (state.running) view('dashboard'); }
         }
     } catch (error) { message(error.message, true); text('settings-status', 'Please check your settings'); }
-    finally { busy = false; renderControls(); }
+    finally { byId('settings-form').inert = false; busy = false; renderControls(); }
 }
 byId('settings-form').addEventListener('submit', (event) => { event.preventDefault(); void save(); });
 byId('test-connection').addEventListener('click', () => save(true));
@@ -305,10 +313,24 @@ byId('restore-defaults').addEventListener('click', async () => {
     if (!await confirmAction({ title: 'Restore default settings?', description: 'This resets the form only. Your saved settings and current connection stay unchanged until you save.', accept: 'Reset form' })) return;
     settings = { ...settings, values: await request('defaults') }; renderFields(); text('settings-status', 'Defaults shown — not saved');
 });
-api.subscribe(render);
-(async () => {
+let initializing = false;
+async function initializeForm() {
+    if (initializing || initialized) return;
+    initializing = true;
     try {
         [fields, settings] = await Promise.all([request('fields'), request('settings')]);
-        renderFields(); render(await request('state')); initialized = true; window.uiReady = true;
+        const snapshot = await request('state');
+        message('');
+        renderFields();
+        render(snapshot);
+        initialized = true;
+        window.uiReady = true;
     } catch (error) { message(error.message, true); }
-})();
+    finally { initializing = false; renderControls(); }
+}
+renderControls();
+api.subscribe((snapshot) => {
+    if (initialized) render(snapshot);
+    else void initializeForm();
+});
+void initializeForm();

@@ -244,3 +244,17 @@ test('terminal query cache overrides edit and clear separately from family defau
     app.state.status.cache.querySettings = [{ key: '1502', effectiveMs: 0 }]; app.view = 2;
     assert.match(renderScreen(app, 120, 40), /TTL ms/); assert.match(renderScreen(app, 120, 40), /off/);
 });
+
+test('settings edits wait for a pending terminal save', async (t) => {
+    const { app, controller } = await setup(t);
+    const gate = Promise.withResolvers();
+    controller.saveSettings = () => gate.promise;
+    app.selection = 3;
+    const pending = app.save();
+    await key(app, 'return');
+    assert.equal(app.draft.ICOM_CACHE_ENABLED, '1');
+    assert.match(app.message, /Saving settings/);
+    gate.resolve(); await pending;
+    await key(app, 'return');
+    assert.equal(app.draft.ICOM_CACHE_ENABLED, '0');
+});
