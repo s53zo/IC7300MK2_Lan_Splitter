@@ -232,6 +232,8 @@ test('media release retains authenticated control and permits a fresh stream req
   const owner = [...server.clients.values()][0];
   assert.equal(owner.mediaGeneration, 0);
   const released = []; server.on('disconnect', (peer) => released.push(peer.id));
+  const previousGrant = c.streamRequest();
+  server.control(owner, previousGrant);
   const request = c.innerPacket(64, 4); c.send('control', request);
   await until(() => !owner.granted);
   assert.equal(owner.active, true); assert.equal(owner.authenticated, true);
@@ -239,8 +241,14 @@ test('media release retains authenticated control and permits a fresh stream req
   assert.equal(server.clients.size, 1); assert.deepEqual(released, [owner.id]);
   assert.equal(server.peers.civ.size, 0); assert.equal(server.peers.audio.size, 0);
   assert.equal(owner.responses.size, 0);
+  server.control(owner, previousGrant);
+  assert.equal(owner.granted, false);
   c.send('control', c.streamRequest());
   await until(() => owner.granted);
+  server.control(owner, request);
+  assert.equal(owner.granted, true);
+  assert.equal(owner.mediaGeneration, 1);
+  assert.deepEqual(released, [owner.id]);
   assert.equal(server.clients.size, 1);
 });
 

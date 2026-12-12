@@ -118,6 +118,13 @@ class IcomStream extends EventEmitter {
     if (!socket || this.closing) return false;
     const bytes = p.length;
     const media = this.role === 'audio' && bytes > 16 && p.readUInt16LE(4) === P.TYPE.IDLE;
+    // Signal traffic has an independent budget. Losing a control or CI-V
+    // command requires a fresh association, unlike a dropped audio sample.
+    if (this.role !== 'audio' && (this.outstandingSends >= 512 || this.outstandingBytes + bytes > 256 * 1024)) {
+      ++this.counters.sendDrops;
+      if (!this.disconnecting) this.fail(`${this.role} UDP send capacity exhausted`);
+      return false;
+    }
     if (this.role === 'audio' && (media
       ? this.pendingMediaBytes + bytes > this.maxPendingBytes || this.pendingMediaSends >= this.maxPendingPackets
       : this.outstandingBytes - this.pendingMediaBytes + bytes > 4096 || this.outstandingSends - this.pendingMediaSends >= 64)) {
@@ -343,6 +350,7 @@ class IcomStream extends EventEmitter {
     clearInterval(this.timer);
     this.resetPing();
     const socket = this.socket;
+    this.disconnecting = true;
     if (socket && this.remoteId) this.raw(P.packet(16, P.TYPE.DISCONNECT, this.localId, this.remoteId));
     this.closing = true;
     this.socket = null;

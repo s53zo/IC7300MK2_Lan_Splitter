@@ -303,3 +303,21 @@ test('real UDP audio half-space recovery establishes fresh IDs and rejects the o
     assert.equal(received.at(-1)[0], 3);
     assert.equal(previous.lastDelivered, 1);
 });
+
+for (const role of ['control', 'CI-V']) {
+    test(`${role} submissions are bounded by packets and bytes, even with stalled callbacks`, async () => {
+        for (const size of [16, 4096]) {
+            const { stream, submitted } = memoryStream({ role });
+            let failures = 0;
+            stream.on('failure', () => failures++);
+            const packet = Buffer.alloc(size);
+            for (let i = 0; i < 1000; i++) stream.raw(packet);
+            assert.equal(submitted.length, Math.min(512, 256 * 1024 / size));
+            assert.equal(failures, 1);
+            await stream.close();
+            for (const { done } of submitted) done();
+            assert.equal(stream.outstandingBytes, 0);
+            assert.equal(stream.outstandingSends, 0);
+        }
+    });
+}
