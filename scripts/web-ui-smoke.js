@@ -42,7 +42,9 @@ async function run() {
     };
     const radio = await new IcomPeer({ passwordVector: Buffer.from('223f5c31223f583b0000000000000000', 'hex') }).start();
     try {
-        await fs.mkdir(output, { recursive: true }); await controller.initialize();
+        await fs.mkdir(output, { recursive: true });
+        await fs.rm(path.join(output, 'result.json'), { force: true });
+        await controller.initialize();
         const tls = await ensureTls({ directory: path.join(directory, 'https'), host: '127.0.0.1', env: {} });
         web = createWebServer({ controller, host: '127.0.0.1', port: 0, tls, assets: loadAssets(),
             getCredentials: () => controller.firstRun ? { username: 'setup', password: setupToken, setupRequired: true }
