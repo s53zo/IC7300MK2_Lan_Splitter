@@ -102,3 +102,48 @@ test('fresh startup RX confirmation clears retained TX uncertainty', async (t) =
   assert.equal(f.broker.releaseUnconfirmed, false);
   assert.equal((await f.broker.close()).releaseConfirmed, true);
 });
+
+test('rejected owner OFF retries cleanup and requires exact safety replies', async (t) => {
+  const f = fixture(t);
+  f.send(f.a, [0x1c, 0, 1]); f.answer([0xfb]);
+  f.send(f.a, [0x1c, 0, 0]); f.answer([0xfa]);
+  assert.equal(f.broker.releasing, true);
+  const release = f.broker.releasePromise;
+  f.answer([0x1c, 0, 0]); await tick();
+  assert.equal(f.broker.pending.bytes[4], 0x1c);
+  f.answer([0xfb]); await tick();
+  f.answer([4, 99, 1]); f.answer([4, 1, 1, 1]); await tick();
+  assert.equal(f.broker.pending.bytes[4], 4);
+  f.answer([4, 1, 1]); await tick();
+  f.answer([0x1c, 0, 0, 1]); f.answer([0x1c, 0, 2]); await tick();
+  assert.equal(f.broker.owner, f.a);
+  assert.equal(f.broker.observedTx, true);
+  f.answer([0x1c, 0, 0]);
+  assert.equal(await release, true);
+  assert.equal(f.broker.owner, null);
+});
+
+test('failed cleanup after rejected OFF keeps release unconfirmed', async (t) => {
+  const f = fixture(t);
+  f.radio.fail = () => { f.radio.connected = false; };
+  f.send(f.a, [0x1c, 0, 1]); f.answer([0xfb]);
+  f.send(f.a, [0x1c, 0, 0]); f.answer([0xfa]);
+  const release = f.broker.releasePromise;
+  f.answer([0xfa]);
+  assert.equal(await release, false);
+  assert.equal(f.broker.releaseUnconfirmed, true);
+});
+
+test('malformed periodic RX and tuner replies cannot advance safety checks', async (t) => {
+  const f = fixture(t);
+  f.broker.observedTx = true;
+  f.broker.poll(); f.answer([0x1c, 0, 0, 0]); await tick();
+  assert.equal(f.broker.observedTx, true);
+  f.answer([0x1c, 0, 0]); await tick();
+  assert.equal(f.broker.observedTx, false);
+  const tuner = f.broker.internal([0x1c, 1], false, true, 'periodicPoll');
+  f.answer([0x1c, 1, 3]);
+  assert.ok(f.broker.pending);
+  f.answer([0x1c, 1, 2]);
+  assert.equal((await tuner)[6], 2);
+});

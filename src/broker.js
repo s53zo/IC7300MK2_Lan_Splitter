@@ -556,6 +556,11 @@ class Broker extends EventEmitter {
       const ack = cmd === 0xfb || cmd === 0xfa;
       if (ack && bytes.length !== 6) continue;
       if (!ack) {
+        // Only a well-formed state read can change our view of the radio.
+        // Leave the original transaction and its deadline intact on bad data.
+        if (!item.policy.read && (item.internal || item.policy.tx || item.policy.release)) continue;
+        if (item.policy.read && ((cmd === 0x1c && [0, 1].includes(item.bytes[5]))
+          || (item.internal && cmd === 4)) && !validReply(item.bytes, bytes)) continue;
         if (cmd !== item.bytes[4]) { this.invalidateReads('notification'); continue; }
         const prefix = item.policy.prefix;
         const minData = item.policy.read ? (cmd === 3 ? 5 : cmd === 4 ? 2 : prefix.length + 1) : 0;
@@ -572,7 +577,7 @@ class Broker extends EventEmitter {
       const telemetryBefore = { epoch: this.cacheEpoch, coherence: this.coherenceEpoch };
       this.metrics.reply(item);
       if (cmd === 0xfa) this.invalidateReads('negative_reply');
-      if (cmd === 0x1c && bytes[5] === 0 && bytes.length >= 8) {
+      if (item.policy.read && cmd === 0x1c && bytes[5] === 0 && bytes.length === 8) {
         if (this.observedTx !== Boolean(bytes[6])) this.invalidateReads('observed_tx');
         this.observedTx = Boolean(bytes[6]);
       }
@@ -616,6 +621,10 @@ class Broker extends EventEmitter {
               else this.release();
             }
           }
+        } else if (item.policy.release === 'ptt' && this.owner === item.client) {
+          // The client has received NG. Keep the fence and retry through
+          // reserved cleanup, which resets the association on failure.
+          this.release();
         } else if (item.policy.tx && this.owner === item.client) {
           if (!this.activeTriggers.has(item.policy.tx)) this.txObligations.delete(item.policy.tx);
           if (!this.activeTriggers.size) this.release();
