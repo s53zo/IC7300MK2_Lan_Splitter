@@ -3,6 +3,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const os = require('node:os');
 const { randomBytes } = require('node:crypto');
+const MAX_PRIVATE_BYTES = 65536;
 function defaultDirectory(platform = process.platform, env = process.env) {
     if (platform === 'win32') return path.join(env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), 'IC7300MK2 LAN Splitter');
     if (platform === 'darwin') return path.join(os.homedir(), 'Library', 'Application Support', 'IC7300MK2 LAN Splitter');
@@ -23,12 +24,15 @@ async function atomicWrite(file, data) {
     try {
         await fs.writeFile(temporary, data, { flag: 'wx', mode: 0o600 });
         await fs.rename(temporary, file);
-    } finally { await fs.rm(temporary, { force: true }); }
+    } catch (error) {
+        await fs.rm(temporary, { force: true });
+        throw error;
+    }
 }
 async function privateRead(file) {
     try {
         const stat = await fs.lstat(file);
-        if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 65536) throw new Error('Invalid private configuration file');
+        if (!stat.isFile() || stat.isSymbolicLink() || stat.size > MAX_PRIVATE_BYTES) throw new Error('Invalid private configuration file');
         if (process.platform !== 'win32' && ((stat.mode & 0o077) || stat.uid !== process.getuid())) throw new Error('Configuration file permissions must allow only its owner');
         return await fs.readFile(file, 'utf8');
     } catch (error) { if (error.code === 'ENOENT') return null; throw error; }
@@ -126,18 +130,28 @@ class SettingsStore {
                 }
             } catch { /* No valid old profile to restore. */ }
             const generation = randomBytes(16).toString('hex');
-            await this.recovery.write(JSON.stringify({ generation, password: await this.credentials.read() || '' }));
-            try { await atomicWrite(this.journal, encode({ version: 1, generation, previous })); }
+            const document = { version: 1, generation, values: safeValues(values) };
+            const journal = encode({ version: 1, generation, previous });
+            const backup = JSON.stringify({ generation, password: await this.credentials.read() || '' });
+            // A committed profile must also fit inside the next rollback journal.
+            for (const data of [journal, encode({ version: 1, generation, previous: document }), backup, password]) {
+                if (Buffer.byteLength(data) > MAX_PRIVATE_BYTES) throw new Error('Settings exceed the private file size limit.');
+            }
+            await this.recovery.write(backup);
+            try { await atomicWrite(this.journal, journal); }
             catch (error) { await this.recovery.remove(); throw error; }
             try {
                 await this.credentials.write(password);
-                await atomicWrite(this.file, encode({ version: 1, generation, values: safeValues(values) }));
+                await atomicWrite(this.file, encode(document));
             } catch (error) {
                 try { await this.recover(); }
                 catch { throw new Error('Settings could not be saved and password storage could not be restored. Re-enter the password before reconnecting.'); }
                 throw error;
             }
-            await this.recover();
+            // The profile rename committed both values. A cleanup error must
+            // never leave the running controller using the old credentials.
+            try { await this.recover(); }
+            catch { return { cleanupPending: true }; }
         });
     }
     describe() { return this.credentials.describe?.() || 'Password storage is managed by this application.'; }

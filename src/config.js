@@ -19,6 +19,23 @@ function boolean(value, name, fallback) {
     return value === '1';
 }
 
+function readPasswordFile(file) {
+    try {
+        const fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0));
+        try {
+            if (!fs.fstatSync(fd).isFile()) throw new Error();
+            const bytes = Buffer.alloc(65);
+            let length = 0;
+            while (length < bytes.length) {
+                const count = fs.readSync(fd, bytes, length, bytes.length - length);
+                if (!count) return bytes.toString('utf8', 0, length).replace(/\r?\n$/, '');
+                length += count;
+            }
+            throw new Error();
+        } finally { fs.closeSync(fd); }
+    } catch { throw new Error('Cannot read ICOM_PASSWORD_FILE'); }
+}
+
 function config(env = process.env) {
     const host = env.ICOM_RADIO_HOST;
     const bindAddress = env.ICOM_BIND_ADDRESS || '127.0.0.1';
@@ -26,10 +43,7 @@ function config(env = process.env) {
     if (net.isIP(bindAddress) !== 4) throw new Error('ICOM_BIND_ADDRESS must be an IPv4 address');
     if (env.ICOM_PASSWORD && env.ICOM_PASSWORD_FILE) throw new Error('Choose ICOM_PASSWORD or ICOM_PASSWORD_FILE');
     let password = env.ICOM_PASSWORD;
-    if (env.ICOM_PASSWORD_FILE) {
-        try { password = fs.readFileSync(env.ICOM_PASSWORD_FILE, 'utf8').replace(/\r?\n$/, ''); }
-        catch { throw new Error('Cannot read ICOM_PASSWORD_FILE'); }
-    }
+    if (env.ICOM_PASSWORD_FILE) password = readPasswordFile(env.ICOM_PASSWORD_FILE);
     if (!password) throw new Error('Set ICOM_PASSWORD_FILE or ICOM_PASSWORD');
     const username = env.ICOM_USERNAME;
     if (!username || !/^[\x20-\x7e]{1,16}$/.test(username)) throw new Error('ICOM_USERNAME must be 1-16 printable ASCII characters');
@@ -80,4 +94,4 @@ function config(env = process.env) {
         },
     };
 }
-module.exports = { config };
+module.exports = { config, readPasswordFile };

@@ -114,3 +114,11 @@ test('per-command cache fields persist overrides and blank values restore family
     assert.equal(inherited.options.broker.cacheMetersMs, 100);
     assert.equal(inherited.values.ICOM_CACHE_QUERY_1502_MS, '');
 });
+
+test('oversized UTF-8 profiles fail before changing credentials or the journal', async (t) => {
+    const store = new SettingsStore(await directory(t));
+    await store.save({ ICOM_USERNAME: 'first' }, 'testpass');
+    await assert.rejects(store.save({ ICOM_USERNAME: 'é'.repeat(32768) }, 'nextpass'), /size limit/);
+    assert.deepEqual(await store.load(), { values: { ICOM_USERNAME: 'first' }, password: 'testpass' });
+    await assert.rejects(fs.stat(store.journal), { code: 'ENOENT' });
+});

@@ -140,3 +140,12 @@ test('shared telemetry polling is opt-in and validates its master setting', () =
     assert.equal(config({ ...defaults, ICOM_TELEMETRY_ENABLED: '0' }).broker.telemetryEnabled, false);
     for (const value of ['', 'true', '2', 1]) assert.throws(() => config({ ...defaults, ICOM_TELEMETRY_ENABLED: value }), /ICOM_TELEMETRY_ENABLED/);
 });
+
+test('password imports reject oversized and non-regular files without disclosing paths', (t) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'icom-config-'));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const file = path.join(dir, 'large');
+    fs.writeFileSync(file, 'a'.repeat(65));
+    for (const target of [dir, file]) assert.throws(() => config({ ...defaults, ICOM_PASSWORD: undefined, ICOM_PASSWORD_FILE: target }),
+        { message: 'Cannot read ICOM_PASSWORD_FILE' });
+});

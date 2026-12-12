@@ -117,7 +117,8 @@ class AppController extends EventEmitter {
             try {
                 result = validate(values, this.password, this.values);
                 this.secrets.add(result.password); // Includes a newly imported password before backend calls.
-                await this.store.save(result.values, result.password);
+                const savedProfile = await this.store.save(result.values, result.password);
+                if (savedProfile?.cleanupPending) this.event('warning', 'Settings saved. Recovery file cleanup will retry on the next save or launch.');
             } catch (error) {
                 // Credential backends can echo the new secret. Keep the readable
                 // error, but deliberately discard its original cause and stack.

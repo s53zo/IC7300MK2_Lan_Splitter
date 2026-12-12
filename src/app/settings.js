@@ -1,6 +1,5 @@
 'use strict';
-const fs = require('node:fs');
-const { config } = require('../config');
+const { config, readPasswordFile } = require('../config');
 const { queryCatalog } = require('../read-cache');
 const familyLabels = { meters: 'Meter / ADC', state: 'RX/TX / tuner', settings: 'Settings', tuning: 'Frequency / mode' };
 const FIELDS = [
@@ -50,11 +49,7 @@ function validate(input, password = '', existing) {
     const values = normalize(input, existing);
     if (values.ICOM_PASSWORD && values.ICOM_PASSWORD_FILE) throw new Error('Choose a password or a password file, not both');
     if (values.ICOM_PASSWORD_FILE) {
-        try {
-            const stat = fs.statSync(values.ICOM_PASSWORD_FILE);
-            if (!stat.isFile() || stat.size > 64) throw new Error('Invalid password file');
-            password = fs.readFileSync(values.ICOM_PASSWORD_FILE, 'utf8').replace(/\r?\n$/, '');
-        }
+        try { password = readPasswordFile(values.ICOM_PASSWORD_FILE); }
         catch { throw new Error('Cannot read the selected password file'); }
     } else if (values.ICOM_PASSWORD) password = values.ICOM_PASSWORD;
     let options;
