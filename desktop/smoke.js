@@ -49,6 +49,15 @@ async function run({ window, controller, outputDirectory, directory, credentialS
         const disk = await fs.readFile(path.join(directory, 'credentials.bin'));
         assert.equal(disk.includes(Buffer.from('testpass')), false, 'password encrypted on disk');
         await until(() => js("document.getElementById('ICOM_PASSWORD').value === ''"), 'password cleared from form');
+        // Recreate the renderer while the saved profile and service are live.
+        const loaded = new Promise((resolve) => window.webContents.once('did-finish-load', resolve));
+        window.reload(); await loaded;
+        await until(() => js('window.uiReady === true'), 'returning renderer');
+        assert.equal(await js("document.getElementById('view-dashboard').hidden"), false);
+        assert.equal(await js("document.getElementById('ICOM_RADIO_HOST').value"), '127.0.0.1');
+        assert.equal(await js("document.getElementById('ICOM_LISTEN_CONTROL_PORT').value"), String(control));
+        assert.equal(await js("document.getElementById('ICOM_PASSWORD').value"), '');
+        assert.match(await js("document.getElementById('ICOM_PASSWORD').placeholder"), /Saved password/);
         peers.push(await client({ host: '127.0.0.1', controlPort: control, civPort: civ, audioPort: audio }, { password: 'testpass' }));
         peers.push(await client({ host: '127.0.0.1', controlPort: control, civPort: civ, audioPort: audio }, { password: 'testpass' }));
         peers[0].sendCiv(frame(3, [], 0xe1)); peers[1].sendCiv(frame(4, [], 0xe2));

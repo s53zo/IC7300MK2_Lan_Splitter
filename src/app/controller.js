@@ -55,7 +55,12 @@ class AppController extends EventEmitter {
             try {
                 const saved = await this.store.load();
                 if (saved) {
-                    const profile = validate(normalize(saved.values), saved.password);
+                    // An import path is a one-time user selection, never a
+                    // trusted instruction from a persisted document.
+                    const values = normalize(saved.values);
+                    values.ICOM_PASSWORD = values.ICOM_PASSWORD_FILE = '';
+                    const profile = validate(values, saved.password);
+                    if (saved.cleanupPending) this.event('warning', 'Recovery file cleanup is pending. Check profile permissions before saving again.');
                     this.values = profile.values;
                     this.password = profile.password;
                     this.firstRun = false;

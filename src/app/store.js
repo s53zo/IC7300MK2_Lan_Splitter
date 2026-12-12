@@ -70,9 +70,18 @@ class SettingsStore {
         this.operations = pending.catch(() => {});
         return pending;
     }
-    async recover() {
+    async clearRecovery(hasJournal, allowPending) {
+        try {
+            if (hasJournal) await fs.rm(this.journal, { force: true });
+            await this.recovery?.remove();
+        } catch (error) {
+            if (!allowPending) throw error;
+            return { cleanupPending: true };
+        }
+    }
+    async recover({ reading = false } = {}) {
         const text = await privateRead(this.journal);
-        if (!text) { await this.recovery?.remove(); return; }
+        if (!text) return this.clearRecovery(false, reading);
         if (!this.recovery) throw new Error('Password storage does not support interrupted settings recovery.');
         let transaction;
         try {
@@ -101,17 +110,16 @@ class SettingsStore {
         }
         // settings.json's generation is the commit marker. Never restore the
         // old credential after that atomic rename has committed the new pair.
-        await fs.rm(this.journal, { force: true });
-        await this.recovery.remove();
+        return this.clearRecovery(true, reading);
     }
     load() {
         return this.enqueue(async () => {
             await prepareDirectory(this.directory);
-            await this.recover();
+            const cleanup = await this.recover({ reading: true });
             const text = await privateRead(this.file);
             if (!text) return null;
             const data = settingsDocument(text);
-            return { values: data.values, password: await this.credentials.read() || '' };
+            return { ...cleanup, values: data.values, password: await this.credentials.read() || '' };
         });
     }
     save(values, password) {
@@ -150,8 +158,7 @@ class SettingsStore {
             }
             // The profile rename committed both values. A cleanup error must
             // never leave the running controller using the old credentials.
-            try { await this.recover(); }
-            catch { return { cleanupPending: true }; }
+            return this.clearRecovery(true, true);
         });
     }
     describe() { return this.credentials.describe?.() || 'Password storage is managed by this application.'; }

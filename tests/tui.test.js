@@ -258,3 +258,10 @@ test('settings edits wait for a pending terminal save', async (t) => {
     await key(app, 'return');
     assert.equal(app.draft.ICOM_CACHE_ENABLED, '0');
 });
+
+test('terminal distinguishes stopped telemetry from a disabled cache', async (t) => {
+    const { app } = await setup(t);
+    app.view = 2;
+    app.state.status.telemetry = { requested: true, enabled: false, querySettings: [] };
+    assert.match(renderScreen(app), /Shared telemetry: Stopped/);
+});

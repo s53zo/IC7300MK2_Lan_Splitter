@@ -329,7 +329,7 @@ for (const name of ['settings.transaction.json', 'credentials.recovery']) {
         const remove = fs.rm;
         let failed = false;
         t.mock.method(fs, 'rm', async (file, options) => {
-            if (!failed && file === path.join(dir, name) && await c.store.credentials.read() === 'nextpass') {
+            if (file === path.join(dir, name) && await c.store.credentials.read() === 'nextpass') {
                 failed = true;
                 throw new Error('cleanup failed');
             }
@@ -341,6 +341,9 @@ for (const name of ['settings.transaction.json', 'credentials.recovery']) {
         assert.equal(c.values.ICOM_USERNAME, 'second');
         assert.ok(c.events.some((event) => event.message.includes('cleanup')));
         const saved = await c.store.load();
+        assert.equal(saved.cleanupPending, true);
+        await assert.rejects(c.saveSettings({ ICOM_PASSWORD: 'thirdpass' }), /cleanup failed/);
+        assert.equal(await c.store.credentials.read(), 'nextpass');
         assert.equal(saved.password, c.password);
         assert.deepEqual(saved.values, Object.fromEntries(Object.entries(c.values).filter(([key]) => !key.startsWith('ICOM_PASSWORD'))));
     });

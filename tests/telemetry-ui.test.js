@@ -13,11 +13,11 @@ class Element {
     replaceChildren(...children) { this.children = children; }
     get content() { return this.textContent + this.children.map((child) => child.content).join(' '); }
 }
-function draw(input, rxTx = 'RX') {
+function draw(input, rxTx = 'RX', running = true) {
     const nodes = new Map();
     const node = (id) => { if (!nodes.has(id)) nodes.set(id, new Element('div')); return nodes.get(id); };
     const number = (value) => Number.isFinite(Number(value)) ? Number(value) : 0;
-    vm.runInNewContext(render + '\nrenderTelemetry(input);', { input, state: { dashboard: { rxTx } },
+    vm.runInNewContext(render + '\nrenderTelemetry(input);', { input, state: { running, dashboard: { rxTx } },
         byId: node, text: (id, value) => { node(id).textContent = value; },
         element: (tag, value) => new Element(tag, value), number,
         count: (value) => String(Math.max(0, number(value))), milliseconds: (value) => Number.isFinite(value) ? `${value} ms` : '—' });
@@ -64,9 +64,37 @@ test('graph peak reports measured values independent of axis scaling', () => {
     for (const rate of [null, 0, 0.3, 10]) {
         let caption;
         vm.runInNewContext(historyCode + '\nrenderHistory(history);', {
-            history: rate === null ? [] : [{ requestsPerSecond: rate, radioPerSecond: 0 }],
+            history: rate === null ? [] : [{ requestsPerSecond: 0, radioPerSecond: rate }, { requestsPerSecond: rate / 2, radioPerSecond: 0 }],
             byId: () => ({ setAttribute() {} }), text: (_, value) => { caption = value; }, number: Number, decimal: String,
         });
         assert.ok(caption.startsWith(rate === null ? 'The graph will begin' : 'Peak ' + rate + ' / s'));
     }
+});
+
+test('stopped telemetry shows retained counts without claiming continued polling', () => {
+    const result = draw({ requested: true, enabled: false, querySettings: [row('1502', { rfPolls: 9 })] }, 'Unavailable', false);
+    assert.equal(result.node('telemetry-status').content, 'Stopped');
+    assert.equal(result.node('telemetry-polls').content, '9');
+    assert.doesNotMatch(result.node('telemetry-description').content, /continues|disabled/);
+});
+
+test('finishing an earlier connection cannot unlock a later settings save', async () => {
+    const start = Promise.withResolvers(), secondSave = Promise.withResolvers(), connecting = Promise.withResolvers();
+    const form = {};
+    let saves = 0;
+    const context = {
+        busy: false, initialized: true, fields: [], state: {}, settings: {}, byId: () => form,
+        render() {}, renderControls() {}, renderFields() {}, message() {}, text() {},
+        request: async (name) => { if (name === 'save' && ++saves === 2) await secondSave.promise; },
+        action: async () => { connecting.resolve(); await start.promise; },
+    };
+    vm.runInNewContext(source.slice(source.indexOf('async function save('), source.indexOf("byId('settings-form').addEventListener")), context);
+    const first = context.save(true);
+    await connecting.promise;
+    const second = context.save();
+    start.resolve(); await first;
+    assert.equal(form.inert, true);
+    assert.equal(context.busy, true);
+    secondSave.resolve(); await second;
+    assert.equal(form.inert, false);
 });

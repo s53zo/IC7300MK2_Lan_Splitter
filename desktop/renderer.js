@@ -187,11 +187,13 @@ function renderQueries(queries, querySettings) {
 function renderTelemetry(telemetry) {
     const root = byId('telemetry-rows'); root.replaceChildren();
     const rows = Array.isArray(telemetry?.querySettings) ? telemetry.querySettings : [];
-    const active = telemetry?.enabled === true;
+    const stopped = state.running === false;
+    const active = !stopped && telemetry?.enabled === true;
     const available = telemetry && typeof telemetry.enabled === 'boolean';
-    text('telemetry-status', !available ? 'Unavailable' : active ? 'Enabled' : telemetry.requested ? 'Paused — cache disabled' : 'Off');
+    text('telemetry-status', !available ? 'Unavailable' : stopped ? 'Stopped' : active ? 'Enabled' : telemetry.requested ? 'Paused — cache disabled' : 'Off');
     byId('telemetry-status').className = `badge${active ? ' live' : ''}`;
-    text('telemetry-description', !available ? 'Sampling information appears when the splitter starts.' : active
+    text('telemetry-description', !available ? 'Sampling information appears when the splitter starts.'
+        : stopped ? 'Sampling has stopped. Counts include earlier connections since the last reset.' : active
         ? 'S-meter and fresh RX/TX state target 100 ms; ADC overflow targets 500 ms. Power, SWR and ALC target 100 ms only during confirmed TX. Slower radio replies skip ticks instead of building a polling backlog.'
         : telemetry.requested ? 'The global cache switch has disabled shared sampling. Normal fresh safety polling continues.'
             : 'Shared sampling is off. Queries use the normal cache lifetimes; fresh safety polling continues. Enable Shared telemetry polling in Settings to use the fixed sampling schedule.');
@@ -202,7 +204,7 @@ function renderTelemetry(telemetry) {
     for (const sample of rows) {
         const key = String(sample.key || '').toLowerCase(), row = element('tr'), parameter = element('td');
         parameter.append(element('span', labels[key] || 'Radio query', 'query-label'), element('small', key.toUpperCase(), 'mono query-code'));
-        let mode = !active ? 'Paused' : sample.polling ? sample.sharing ? 'Polling + shared' : 'Safety only' : !sample.sharing ? 'Not shared' : sample.txOnly ? 'Waiting for TX state' : 'Paused';
+        let mode = stopped ? 'Stopped' : !active ? 'Paused' : sample.polling ? sample.sharing ? 'Polling + shared' : 'Safety only' : !sample.sharing ? 'Not shared' : sample.txOnly ? 'Waiting for TX state' : 'Paused';
         const stale = Number.isFinite(sample.sampleAgeMs) && sample.fresh === false;
         let age = Number.isFinite(sample.sampleAgeMs) ? `${milliseconds(sample.sampleAgeMs)}${stale ? ' (stale)' : ''}` : '—';
         if (active && sample.sharing && sample.polling && sample.fresh === false) mode = stale ? 'Polling · stale sample' : 'Polling · awaiting sample';
@@ -298,14 +300,14 @@ async function save(connect = false) {
     try {
         const result = await request('save', values); settings = await request('settings'); renderFields();
         render(result); message(state.running ? 'Settings saved. Your current connection is unchanged.' : 'Settings saved on this computer.'); text('settings-status', 'Saved');
-        byId('settings-form').inert = false;
-        busy = false; renderControls();
-        if (connect) {
-            if (state.running || state.connecting) await reconnect();
-            else { await action('start'); if (state.running) view('dashboard'); }
-        }
-    } catch (error) { message(error.message, true); text('settings-status', 'Please check your settings'); }
-    finally { byId('settings-form').inert = false; busy = false; renderControls(); }
+    } catch (error) {
+        message(error.message, true); text('settings-status', 'Please check your settings');
+        return;
+    } finally { byId('settings-form').inert = false; busy = false; renderControls(); }
+    if (connect) {
+        if (state.running || state.connecting) await reconnect();
+        else { await action('start'); if (state.running) view('dashboard'); }
+    }
 }
 byId('settings-form').addEventListener('submit', (event) => { event.preventDefault(); void save(); });
 byId('test-connection').addEventListener('click', () => save(true));

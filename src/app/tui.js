@@ -87,7 +87,7 @@ function contentLines(app) {
         const ttl = cache.ttlMs || {};
         const rows = Object.entries(cache.byQuery || {}).sort(([a], [b]) => a.localeCompare(b));
         const telemetry = status.telemetry;
-        const sampling = telemetry ? ['', `Shared telemetry: ${telemetry.enabled ? 'On' : telemetry.requested ? 'Paused by global cache disable' : 'Off'}`,
+        const sampling = telemetry ? ['', `Shared telemetry: ${s.running === false ? 'Stopped' : telemetry.enabled ? 'On' : telemetry.requested ? 'Paused by global cache disable' : 'Off'}`,
             'Background reads still count as radio traffic; local answers are not net savings.',
             ...telemetry.querySettings.map((q) => `${q.key.toUpperCase()} refresh ${q.intervalMs}ms | max age ${q.maxAgeMs}ms | age ${ms(q.sampleAgeMs)} | reads ${q.rfPolls} local ${q.localAnswers} fallback ${q.fallbacks}`)] : [];
         return ['CACHE — current interface session', '',
