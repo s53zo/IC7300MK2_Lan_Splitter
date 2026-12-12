@@ -9,8 +9,7 @@ const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { createWebServer } = require('../src/web/server');
 const { FIELDS, defaults } = require('../src/app/settings');
-const dgram = require('node:dgram');
-const { AppController } = require('../src/app/controller');
+const { nativeController, configureLoopback } = require('./fixtures/native-controller');
 const { IcomPeer } = require('./fixtures/icom-radio');
 const { client, frame, until } = require('./fixtures/harness');
 class Controller {
@@ -174,25 +173,15 @@ test('a pending Start does not block corrected settings or Stop and repeated act
     completeStart(controller.getState()); assert.equal((await starting).status, 200);
 });
 
-async function availablePorts() {
-    const sockets = [];
-    try {
-        for (let i = 0; i < 3; i++) { const socket = dgram.createSocket('udp4'); sockets.push(socket); await new Promise((resolve) => socket.bind(0, '127.0.0.1', resolve)); }
-        return sockets.map((socket) => socket.address().port);
-    } finally { await Promise.all(sockets.map((socket) => new Promise((resolve) => socket.close(resolve)))); }
-}
 test('web management shares one actual synthetic radio service with native clients and preserves pending settings and TX safety', async (t) => {
     const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'icom-web-native-'));
     const radio = await new IcomPeer({ passwordVector: Buffer.from('223f5c31223f583b0000000000000000', 'hex') }).start();
-    const controller = new AppController({ directory }); const peers = [];
+    const controller = nativeController(directory); const peers = [];
     t.after(async () => { await Promise.allSettled(peers.map((peer) => peer.close())); await controller.close({ confirmedTx: true }); await radio.close(); await fs.rm(directory, { recursive: true, force: true }); });
-    await controller.initialize(); const upstream = radio.config(), [controlPort, civPort, audioPort] = await availablePorts();
-    await controller.saveSettings({ ...defaults(), ICOM_RADIO_HOST: '127.0.0.1', ICOM_USERNAME: 'beer', ICOM_PASSWORD: 'testpass', ICOM_BIND_ADDRESS: '127.0.0.1',
-        ICOM_RADIO_CONTROL_PORT: upstream.controlPort, ICOM_RADIO_CIV_PORT: upstream.civPort, ICOM_RADIO_AUDIO_PORT: upstream.audioPort,
-        ICOM_LISTEN_CONTROL_PORT: controlPort, ICOM_LISTEN_CIV_PORT: civPort, ICOM_LISTEN_AUDIO_PORT: audioPort });
+    await configureLoopback(controller, radio);
     await controller.start(); const { server } = await setup(t, { controller }); const auth = await login(server, { username: 'beer', password: 'testpass' });
-    const address = { host: '127.0.0.1', controlPort, civPort, audioPort };
-    assert.equal(controller.getState().status.broker.ready, true, 'synthetic radio must be ready before client handshakes');
+    assert.equal(controller.getState().status.broker.ready, true, controller.getState().lastError || 'synthetic radio must be ready before client handshakes');
+    const address = controller.service.address();
     // Parallel TLS/native tests can delay Windows CI beyond the fixture's 2s
     // default. Keep protocol assertions intact with a bounded handshake budget.
     peers.push(await client(address, { password: 'testpass', timeoutMs: 5000 })); peers.push(await client(address, { password: 'testpass', timeoutMs: 5000 }));
@@ -211,7 +200,7 @@ test('web management shares one actual synthetic radio service with native clien
     const reconnected = (await api(server, auth, 'reconnect')).json.value;
     assert.equal(reconnected.pendingChanges, false); assert.equal(reconnected.status.cache.querySettings.find((entry) => entry.key === '1502').effectiveMs, 300);
     assert.equal(reconnected.status.connectedUpstreamSessions, 1); assert.equal(radio.connections.control, 2, 'only an explicit reconnect opens the next upstream session');
-    peers.push(await client(address, { password: 'testpass', timeoutMs: 5000 })); peers.at(-1).sendCiv(frame(0x1c, [0, 1])); await until(() => radio.ptt, 'synthetic TX');
+    peers.push(await client(controller.service.address(), { password: 'testpass', timeoutMs: 5000 })); peers.at(-1).sendCiv(frame(0x1c, [0, 1])); await until(() => radio.ptt, 'synthetic TX');
     assert.equal((await api(server, auth, 'stop')).json.value.requiresConfirmation, true); assert.equal(radio.ptt, true);
     const stopped = (await api(server, auth, 'stop', { confirmedTx: true })).json.value;
     assert.notEqual(stopped.releaseConfirmed, false); assert.equal(radio.ptt, false); assert.equal(controller.closed, false);
