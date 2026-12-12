@@ -3,16 +3,29 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const dgram = require('node:dgram');
+const { randomInt } = require('node:crypto');
 const { spawn } = require('node:child_process');
 const { IcomPeer } = require('./fixtures/icom-radio');
 const { until, client, frame } = require('./fixtures/harness');
 async function ports() {
   const sockets = [];
   try {
-    for (let n = 0; n < 3; n++) {
-      const socket = dgram.createSocket('udp4'); sockets.push(socket);
-      await new Promise((resolve) => socket.bind(0, '127.0.0.1', resolve));
+    // The CLI needs explicit ports. Avoid the ephemeral range used by the
+    // other UDP fixtures between releasing these reservations and child bind.
+    for (let n = 0; n < 32 && sockets.length < 3; n++) {
+      const socket = dgram.createSocket('udp4');
+      try {
+        await new Promise((resolve, reject) => {
+          socket.once('error', reject);
+          socket.bind(randomInt(15000, 30000), '127.0.0.1', resolve);
+        });
+        sockets.push(socket);
+      } catch (error) {
+        socket.close();
+        if (error.code !== 'EADDRINUSE') throw error;
+      }
     }
+    assert.equal(sockets.length, 3, 'three loopback listener ports required');
     return sockets.map((socket) => socket.address().port);
   } finally { await Promise.all(sockets.map((socket) => new Promise((resolve) => socket.close(resolve)))); }
 }
