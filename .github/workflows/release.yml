@@ -58,7 +58,7 @@ jobs:
       - run: npm run lint
       - run: npm run check
       - run: npm test
-      - run: npm pack --dry-run
+      - run: npm run test:package
       - id: build
         run: npm run release:build
       - name: Smoke test extracted standalone executable

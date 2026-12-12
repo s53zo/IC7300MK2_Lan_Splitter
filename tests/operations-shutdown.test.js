@@ -31,7 +31,7 @@ for (const failure of ['negative', 'timeout', 'none']) {
       child.stderr.on('data', (data) => { stderr = (stderr + data).slice(-32768); });
       child.once('exit', (code) => { exited = true; exitCode = code; });
       await until(() => stdout.includes('Ready:') || exited, 'child CLI ready', 10000);
-      assert.equal(exited, false);
+      assert.equal(exited, false, `CLI exited before readiness (${exitCode}): ${stderr}`);
       peer = await client({ host: '127.0.0.1', controlPort, civPort, audioPort }, { password: 'testpass' });
       peer.sendCiv(frame(0x1c, [0, 1])); await until(() => radio.ptt, 'fixture TX');
       const original = radio.civ.bind(radio);

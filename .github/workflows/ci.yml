@@ -19,7 +19,13 @@ jobs:
       - run: npm run lint
       - run: npm run check
       - run: npm test
-      - run: npm pack --dry-run
+      - run: npm run test:package
+      - name: Exercise browser management and history restoration
+        if: runner.os == 'macOS' && matrix.node == 24
+        run: |
+          npm run desktop:install
+          node scripts/web-ui-smoke.js
+          node scripts/browser-bfcache-smoke.js
   linux-package:
     name: Packaged web (${{ matrix.os }})
     strategy:

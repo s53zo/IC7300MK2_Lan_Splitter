@@ -32,6 +32,7 @@ async function main() {
         } finally { execFileSync('hdiutil', ['detach', mount], { stdio: 'inherit' }); }
     } else throw new Error('Native installer smoke runs on Windows/macOS');
     const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('ICOM_') && key !== 'ELECTRON_RUN_AS_NODE'));
+    fs.rmSync(path.join(output, 'result.json'), { force: true });
     const child = spawn(binary, [`--ui-smoke=${output}`], { env, stdio: 'inherit' });
     const timer = setTimeout(() => child.kill('SIGKILL'), 120000);
     try {
