@@ -231,3 +231,34 @@ test('statistics reset requires authentication and CSRF and does not stop the co
     assert.equal(result.status, 200); assert.equal(resets, 1);
     assert.equal(result.json.value.running, true); assert.equal(controller.closed, 0);
 });
+
+test('credential text overlapping metadata preserves field identity and masking', async (t) => {
+    const { server } = await setup(t);
+    const auth = await login(server);
+    for (const password of ['password', 'ICOM_PASSWORD', '127.0.0.1']) {
+        assert.equal((await api(server, auth, 'save', { ICOM_PASSWORD: password })).status, 200);
+        const fields = (await api(server, auth, 'fields')).json.value;
+        assert.equal(fields.find((field) => field.key === 'ICOM_PASSWORD').type, 'password');
+        assert.equal((await api(server, auth, 'settings')).json.value.values.ICOM_PASSWORD, '');
+        assert.deepEqual((await api(server, auth, 'defaults')).json.value, defaults());
+    }
+});
+
+test('logout invalidates a request still waiting for its JSON body', async (t) => {
+    const { server, controller } = await setup(t);
+    const auth = await login(server);
+    const { port } = server.address();
+    const seen = Promise.withResolvers();
+    server.server.once('request', (req) => req.on('newListener', (name) => { if (name === 'data') seen.resolve(); }));
+    const reply = Promise.withResolvers();
+    const call = http.request({ host: '127.0.0.1', port, path: '/api/request', method: 'POST',
+        headers: { Origin: 'http://127.0.0.1:' + port, Cookie: auth.cookie, 'X-CSRF-Token': auth.csrf, 'Content-Type': 'application/json' }
+    }, (response) => { response.resume(); reply.resolve(response.statusCode); });
+    call.on('error', reply.reject);
+    call.write('{"action":');
+    await seen.promise;
+    assert.equal((await request(server, '/api/logout', { ...auth, method: 'POST', body: {} })).status, 200);
+    call.end('"stop"}');
+    assert.equal(await reply.promise, 403);
+    assert.equal(controller.running, true);
+});

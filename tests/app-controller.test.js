@@ -345,3 +345,33 @@ for (const name of ['settings.transaction.json', 'credentials.recovery']) {
         assert.deepEqual(saved.values, Object.fromEntries(Object.entries(c.values).filter(([key]) => !key.startsWith('ICOM_PASSWORD'))));
     });
 }
+
+test('rejected password edits cannot rewrite settings or stored events', async (t) => {
+    const { controller: c } = await setup(t);
+    await c.saveSettings(valid());
+    c.event('warning', 'testpass');
+    await assert.rejects(c.saveSettings({ ICOM_PASSWORD: '0' }), /8-16/);
+    await c.saveSettings({ ICOM_PASSWORD: '192.0.2.20' });
+    assert.equal(c.getState().settings.values.ICOM_LISTEN_CONTROL_PORT, '50001');
+    assert.equal(c.getState().settings.values.ICOM_RADIO_HOST, '192.0.2.20');
+    assert.equal(JSON.stringify(c.getState().events).includes('testpass'), false);
+});
+
+test('closing during profile acquisition releases the late lock and starts no timers', async () => {
+    const gate = Promise.withResolvers();
+    let released = 0;
+    const c = new AppController({ lock: () => gate.promise });
+    const initializing = c.initialize();
+    const closing = c.close();
+    gate.resolve(async () => { released++; });
+    await Promise.all([initializing, closing]);
+    assert.equal(released, 1);
+    assert.equal(c.timer, undefined);
+});
+
+test('profile lock failure also prevents writes', async () => {
+    const c = new AppController({ lock: async () => { throw new Error('Profile in use'); } });
+    await assert.rejects(c.initialize(), /Profile in use/);
+    await assert.rejects(c.saveSettings(valid()), /Profile in use/);
+    await c.close();
+});

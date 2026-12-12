@@ -212,8 +212,8 @@ class WebServer {
                 response.writeHead(200, { 'Content-Type': asset.contentType || 'application/octet-stream', 'Content-Length': body.length }); response.end(body); return;
             }
             if (!['/api/session', '/api/login', '/api/logout', '/api/request'].includes(pathname)) fail(404, 'Not found');
-            credentials = await this.credentials();
             if (pathname === '/api/session' && request.method === 'GET') {
+                credentials = await this.credentials();
                 const session = this.session(request, credentials);
                 this.json(response, 200, { ok: true, value: session ? { authenticated: true, csrfToken: session.csrf, csrf: session.csrf, setupRequired: credentials.setupRequired }
                     : { authenticated: false, setupRequired: credentials.setupRequired } }); return;
@@ -222,6 +222,7 @@ class WebServer {
             this.sameOrigin(request, expectedOrigin);
             if (pathname === '/api/login') {
                 this.rateLogin(request); const body = await readJson(request);
+                credentials = await this.credentials();
                 if (Object.keys(body).some((key) => !['username', 'password'].includes(key)) || typeof body.username !== 'string' || typeof body.password !== 'string'
                     || body.username.length > 64 || body.password.length > 256) fail(400, 'Enter a username and password');
                 const usernameMatches = equals(body.username, credentials.username), passwordMatches = equals(body.password, credentials.password);
@@ -233,10 +234,15 @@ class WebServer {
                 this.json(response, 200, { ok: true, value: { authenticated: true, csrfToken: csrf, csrf, setupRequired: credentials.setupRequired } },
                     { 'Set-Cookie': `${COOKIE}=${token}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=86400` }); return;
             }
-            const session = this.session(request, credentials);
+            credentials = await this.credentials();
+            let session = this.session(request, credentials);
             if (!session) fail(403, 'Sign in to manage this splitter');
             if (!request.headers['x-csrf-token'] || !equals(request.headers['x-csrf-token'], session.csrf)) fail(403, 'Refresh management and try again');
             const body = await readJson(request);
+            // Logout, expiry and credential rotation can happen during upload.
+            credentials = await this.credentials();
+            session = this.session(request, credentials);
+            if (!session) fail(403, 'Sign in to manage this splitter');
             if (pathname === '/api/logout') {
                 if (Object.keys(body).length) fail(400, 'This action takes no options');
                 this.sessions.delete(session.token);
@@ -260,7 +266,7 @@ class WebServer {
                     for (const [key, other] of this.sessions) if (key !== session.token && !equals(other.version, updated.version)) this.sessions.delete(key);
                     credentials = updated;
                 }
-                this.json(response, 200, { ok: true, value: this.safe(value, credentials) });
+                this.json(response, 200, { ok: true, value: body.action === 'export' ? this.safe(value, credentials) : value });
             } finally { if (mutating) { stored.inFlight.delete(body.action); this.inFlight.delete(body.action); } }
         } catch (error) {
             const status = Number.isInteger(error.status) && error.status >= 400 && error.status <= 599 ? error.status : 400;

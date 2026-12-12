@@ -59,6 +59,12 @@ async function main() {
     const settings = require('../src/app/settings');
     const directory = app.getPath('userData');
     controller = new AppController({ directory, credentialStore: new DesktopCredentials(directory, safeStorage) });
+    try { await controller.initialize({ autoStart: false }); }
+    catch {
+        dialog.showErrorBox('Cannot open splitter settings', 'Close any other splitter using this profile and try again.');
+        app.exit(1);
+        return;
+    }
     const indexFile = path.join(__dirname, 'index.html');
     window = new BrowserWindow({ width: 1120, height: 800, minWidth: 600, minHeight: 480,
         title: 'IC-7300MK2 LAN Splitter', backgroundColor: '#f4f5f3', show: false,
@@ -133,7 +139,7 @@ async function main() {
         throw error;
     }
     window.show();
-    try { await controller.initialize(); } catch { /* State contains an actionable error; keep the window open. */ }
+    if (!controller.firstRun) await controller.start();
     window.webContents.send('splitter:snapshot', controller.getState());
     if (smokeDirectory) {
         try { await require('./smoke').run({ app, window, controller, outputDirectory: smokeDirectory, directory, credentialStore: controller.options?.credentialStore || new DesktopCredentials(directory, safeStorage), getCloseState: () => ({ allowClose }) });

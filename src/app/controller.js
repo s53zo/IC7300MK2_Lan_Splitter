@@ -52,7 +52,7 @@ class AppController extends EventEmitter {
         this.store = new SettingsStore(this.directory, credentialStore);
         this.createSplitter = createSplitter; this.now = now; this.acquireLock = lock;
         this.sampleMs = sampleMs; this.createdAt = now();
-        this.values = defaults(); this.password = ''; this.secrets = new Set();
+        this.values = defaults(); this.password = '';
         this.activeValues = null; this.activePassword = null;
         this.firstRun = true; this.lastError = null; this.connecting = false; this.closed = false;
         this.statisticsStartedAt = this.createdAt;
@@ -68,38 +68,45 @@ class AppController extends EventEmitter {
         return Object.entries(os.networkInterfaces()).flatMap(([name, rows]) => rows.filter((row) => row.family === 'IPv4').map((row) => ({ name, address: row.address, internal: row.internal })));
     }
     pendingChanges() { return Boolean(this.activeValues && (JSON.stringify(this.values) !== JSON.stringify(this.activeValues) || this.password !== this.activePassword)); }
-    redact(value) {
+    redact(value, candidate) {
+        const secrets = new Set([candidate, this.password, this.activePassword]);
         const encoded = JSON.stringify(value, (_key, item) => {
             if (typeof item !== 'string') return item;
-            for (const secret of this.secrets) if (secret) item = item.split(secret).join('[redacted]');
+            for (const secret of secrets) if (secret) item = item.split(secret).join('[redacted]');
             return item;
         });
         return JSON.parse(encoded);
     }
     event(level, message) {
-        this.events.push({ time: this.now(), level, message });
+        this.events.push({ time: this.now(), level, message: this.redact(message) });
         if (this.events.length > 100) this.events.shift();
     }
     async initialize({ autoStart = true } = {}) {
         if (this.initializing) return this.initializing;
-        this.initializing = (async () => {
+        if (this.closed) throw new Error('Application is closed');
+        this.profileReady = (async () => {
             this.releaseApp = await this.acquireLock(`app:${this.directory}`);
+            if (this.closed) return;
             try {
                 const saved = await this.store.load();
                 if (saved) {
-                    this.password = saved.password; this.secrets.add(this.password);
-                    this.values = normalize(saved.values);
-                    validate(this.values, this.password); this.firstRun = false;
+                    const profile = validate(normalize(saved.values), saved.password);
+                    this.values = profile.values;
+                    this.password = profile.password;
+                    this.firstRun = false;
                 }
             } catch {
                 this.lastError = 'Saved configuration could not be loaded securely. Review the settings and save again.';
                 this.event('error', this.lastError);
             }
+        })();
+        this.initializing = this.profileReady.then(async () => {
+            if (this.closed) return this.getState();
             this.timer = setInterval(() => this.sample(), this.sampleMs); this.timer.unref?.();
             this.sample();
             if (autoStart && !this.firstRun) await this.start();
             return this.getState();
-        })();
+        });
         return this.initializing;
     }
     enqueue(action) {
@@ -110,20 +117,20 @@ class AppController extends EventEmitter {
     async saveSettings(input) {
         const saved = this.saves.then(async () => {
             if (this.closed) throw new Error('Application is closed');
+            if (!this.profileReady) throw new Error('Initialize the application before saving settings');
+            await this.profileReady;
+            if (this.closed) throw new Error('Application is closed');
             const values = input?.values || input;
-            const candidate = values?.ICOM_PASSWORD;
-            if (typeof candidate === 'string' && candidate) this.secrets.add(candidate);
             let result;
             try {
                 result = validate(values, this.password, this.values);
-                this.secrets.add(result.password); // Includes a newly imported password before backend calls.
                 const savedProfile = await this.store.save(result.values, result.password);
                 if (savedProfile?.cleanupPending) this.event('warning', 'Settings saved. Recovery file cleanup will retry on the next save or launch.');
             } catch (error) {
                 // Credential backends can echo the new secret. Keep the readable
                 // error, but deliberately discard its original cause and stack.
                 // eslint-disable-next-line preserve-caught-error
-                throw new Error(this.redact(String(error?.message || 'Settings could not be saved.')));
+                throw new Error(this.redact(String(error?.message || 'Settings could not be saved.'), result?.password));
             }
             this.values = result.values; this.password = result.password;
             this.firstRun = false; this.lastError = null;
@@ -256,6 +263,7 @@ class AppController extends EventEmitter {
             const result = await this.finishStop(request);
             clearInterval(this.timer);
             await this.saves;
+            await this.profileReady?.catch(() => {});
             await this.releaseApp?.(); this.releaseApp = null;
             return result;
         });
@@ -355,7 +363,11 @@ class AppController extends EventEmitter {
                 clientCount: status.nativeClients.authenticated, hitPercent: status.cache.requests ? status.cache.hits / status.cache.requests * 100 : 0,
                 ...this.rates, ...this.latency },
         };
-        return this.redact(state);
+        // Preserve structured settings and schema identifiers verbatim. Only
+        // free-form labels and diagnostics can contain echoed credentials.
+        state.clients = this.redact(state.clients);
+        state.lastError = this.redact(state.lastError);
+        return copy(state);
     }
     diagnosticReport() {
         const state = this.getState();
