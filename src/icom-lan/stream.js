@@ -104,6 +104,7 @@ class IcomStream extends EventEmitter {
     this.startedAt = this.lastRx = this.lastHandshake = t;
     this.lastIdle = this.lastPing = t;
     this.handshake();
+    if (this.failed || this.closing) return;
     this.timer = setInterval(() => this.tick(), 20);
   }
 
@@ -324,10 +325,12 @@ class IcomStream extends EventEmitter {
       this.pendingPings.set(p.readUInt16LE(6), { at: now, stamp: p.readUInt32LE(17) });
       while (this.pendingPings.size > 32) this.pendingPings.delete(this.pendingPings.keys().next().value);
       this.raw(p);
+      if (this.failed || this.closing) return;
     }
     if (this.role !== 'audio' && now - this.lastIdle >= 100) {
       this.lastIdle = now;
       this.tracked(P.packet(16, 0, this.localId, this.remoteId));
+      if (this.failed || this.closing) return;
     }
     if (this.gapSince !== undefined && now - this.gapSince >= this.reorderMs) {
       if (now - this.gapSince >= this.reorderMs * 2) this.skipGap();

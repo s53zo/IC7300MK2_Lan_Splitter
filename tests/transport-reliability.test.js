@@ -321,3 +321,26 @@ for (const role of ['control', 'CI-V']) {
         }
     });
 }
+
+test('control saturation may synchronously dispose the stream during a heartbeat', async () => {
+    const { stream, at } = memoryStream({ role: 'control' });
+    stream.on('failure', () => { void stream.close(); });
+    for (let i = 0; i < 512; i++) stream.raw(Buffer.alloc(16));
+    at(501);
+    assert.doesNotThrow(() => stream.tick());
+    assert.equal(stream.closing, true);
+    await stream.close();
+});
+
+test('login cannot send a renewal after a saturated capabilities request tears down the session', async () => {
+    const session = new IcomSession({ host: '127.0.0.1', username: 'beer', password: 'beer', reconnectAttempts: 0 });
+    const { stream } = memoryStream({ role: 'control' });
+    Object.assign(session, { stopped: false, control: stream, streams: [stream], innerSeq: 0, requestId: 7 });
+    stream.on('failure', (error) => { void session.fail(error); });
+    for (let i = 0; i < 512; i++) stream.raw(Buffer.alloc(16));
+    const reply = Buffer.alloc(96);
+    reply.writeUInt16LE(7, 26);
+    assert.doesNotThrow(() => session.controlPayload(reply));
+    assert.equal(session.tearingDown, true);
+    await session.close();
+});

@@ -129,6 +129,7 @@ class IcomSession extends EventEmitter {
         if (this.stopped || generation !== this.generation) { await stream.close(); return; }
       }
       this.control.start();
+      if (generation !== this.generation) return;
       this.timer = setInterval(() => this.tick(), 100);
     } catch {
       await this.fail(new Error('Could not bind/connect Icom LAN UDP sockets; check host and local interface'));
@@ -156,7 +157,7 @@ class IcomSession extends EventEmitter {
       if (p.readUInt32BE(48) !== 0) { this.fail(new Error('Radio rejected Icom LAN credentials'), false); return; }
       this.authId = Buffer.from(p.subarray(26, 32));
       this.sendAuth(2);
-      this.renew();
+      if (!this.tearingDown) this.renew();
     } else if (p.length === 64 && p[20] === 2 && p[21] === 5) {
       const seq = p.readUInt16BE(22);
       if (!this.pendingRenewals.has(seq)) return;
@@ -188,7 +189,7 @@ class IcomSession extends EventEmitter {
         this.authId = Buffer.from(p.subarray(26, 32));
         this.status('opening-streams');
         this.serial.start();
-        this.audio.start();
+        if (!this.tearingDown) this.audio.start();
       } else if (this.connected && p[20] === 3 && p[21] === 0 && p.readUInt32LE(96) === 0
         && p[100] === 0 && p.readUInt32LE(132) === 0 && p.subarray(26, 32).equals(this.authId)
         && p.subarray(32, 48).equals(this.radioId)) this.fail(new Error('Radio released Icom LAN media streams'));

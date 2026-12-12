@@ -245,6 +245,7 @@ test('media release retains authenticated control and permits a fresh stream req
   assert.equal(owner.granted, false);
   c.send('control', c.streamRequest());
   await until(() => owner.granted);
+  for (let i = 0; i < 65; i++) server.control(owner, c.streamRequest());
   server.control(owner, request);
   assert.equal(owner.granted, true);
   assert.equal(owner.mediaGeneration, 1);

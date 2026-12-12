@@ -147,3 +147,30 @@ test('malformed periodic RX and tuner replies cannot advance safety checks', asy
   f.answer([0x1c, 1, 2]);
   assert.equal((await tuner)[6], 2);
 });
+
+test('state validation uses the radio address sent upstream for broadcast queries', (t) => {
+  const f = fixture(t);
+  for (const selector of [0, 1]) {
+    f.server.emit('command', f.a, packet([0x1c, selector], 0, 0xe1));
+    assert.ok(f.broker.pending);
+    f.answer([0x1c, selector, 0]);
+    assert.equal(f.broker.pending, null);
+  }
+});
+
+test('malformed startup confirmation retains its original timeout and cannot open admission', async (t) => {
+  const f = fixture(t);
+  f.radio.fail = () => { f.radio.connected = false; };
+  f.broker.ready = false;
+  f.broker.options.requestTimeoutMs = 50;
+  const startup = f.broker.synchronize();
+  f.answer([0xfb]); await tick();
+  f.answer([4, 1, 1]); await tick();
+  const timer = f.broker.pending.timer;
+  f.answer([0x1c, 0, 0, 1]);
+  assert.equal(f.broker.pending.timer, timer);
+  await startup;
+  assert.equal(f.broker.ready, false);
+  assert.equal(f.radio.connected, false);
+  assert.equal(f.broker.stats.timeouts, 1);
+});

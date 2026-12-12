@@ -161,7 +161,7 @@ class NativeServer extends EventEmitter {
             this.disconnect(waiting.shift());
           }
           client = { id: randomBytes(8).toString('hex'), active: true, authenticated: false,
-            granted: false, createdAt: this.options.now(), address: remote.address, streams: {}, responses: new Map(), mediaRequests: new Map(), serialSeq: 0, audioSeq: 0, mediaGeneration: 0 };
+            granted: false, createdAt: this.options.now(), address: remote.address, streams: {}, responses: new Map(), mediaRequests: new Map(), mediaReleases: new Map(), serialSeq: 0, audioSeq: 0, mediaGeneration: 0 };
           this.clients.set(client.id, client);
         } else {
           const matching = [...this.clients.values()].filter((c) => c.active && c.authenticated && c.granted
@@ -254,7 +254,7 @@ class NativeServer extends EventEmitter {
     if (client.authenticated && this.options.now() - client.lastAuth >= this.options.tokenTimeoutMs) { this.disconnect(client); return; }
     // Control retransmissions can outlive a media grant. Acknowledge a
     // repeated release without tearing down the replacement streams.
-    const previous = client.mediaRequests.get(key);
+    const previous = client.mediaReleases.get(key) || client.mediaRequests.get(key);
     if (previous && this.options.now() - previous.time < this.options.tokenTimeoutMs && previous.generation !== client.mediaGeneration) {
       if (p.length === 64 && p[21] === 4) client.streams.control.tracked(this.response(client, 64, 4, 2, p));
       return;
@@ -299,7 +299,7 @@ class NativeServer extends EventEmitter {
           const reply = this.response(client, 64, kind, 2, p);
           client.streams.control.tracked(reply);
           if (kind === 1) this.disconnect(client);
-          else { this.rememberMediaRequest(client, key); this.releaseMedia(client); client.streams.control.tracked(this.connectionInfo(client)); }
+          else { this.rememberMediaRequest(client, key, client.mediaReleases); this.releaseMedia(client); client.streams.control.tracked(this.connectionInfo(client)); }
           return;
         }
       } else if (p.length === 144 && p[21] === 3) {
@@ -359,8 +359,8 @@ class NativeServer extends EventEmitter {
     client?.streams.civ?.retireInbound();
   }
 
-  rememberMediaRequest(client, key) {
-    const requests = client.mediaRequests;
+  // Repeated same-generation grants must not evict prior release IDs.
+  rememberMediaRequest(client, key, requests = client.mediaRequests) {
     requests.set(key, { generation: client.mediaGeneration, time: this.options.now() });
     if (requests.size > 64) requests.delete(requests.keys().next().value);
   }

@@ -482,6 +482,7 @@ class Broker extends EventEmitter {
       const bytes = Buffer.from(item.bytes);
       bytes[2] = this.options.address;
       bytes[3] = controller;
+      item.upstreamBytes = bytes;
       this.pending = item;
       if (!item.policy.oneWay) item.timer = setTimeout(() => {
         if (this.pending === item) { this.metrics.radioTimeouts++; this.reset(new Error('CI-V reply timed out; resetting upstream session')); }
@@ -560,7 +561,7 @@ class Broker extends EventEmitter {
         // Leave the original transaction and its deadline intact on bad data.
         if (!item.policy.read && (item.internal || item.policy.tx || item.policy.release)) continue;
         if (item.policy.read && ((cmd === 0x1c && [0, 1].includes(item.bytes[5]))
-          || (item.internal && cmd === 4)) && !validReply(item.bytes, bytes)) continue;
+          || (item.internal && cmd === 4)) && !validReply(item.upstreamBytes, bytes)) continue;
         if (cmd !== item.bytes[4]) { this.invalidateReads('notification'); continue; }
         const prefix = item.policy.prefix;
         const minData = item.policy.read ? (cmd === 3 ? 5 : cmd === 4 ? 2 : prefix.length + 1) : 0;
