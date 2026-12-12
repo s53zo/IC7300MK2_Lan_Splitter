@@ -236,6 +236,22 @@ test('a rejected burst followed by idle time cannot turn one later stale packet 
     await x.stream.close();
 });
 
+test('a previously connected session retries rejected logins until the radio accepts it again', async (t) => {
+    const radio = await new IcomPeer().start();
+    const session = new IcomSession(radio.config({ reconnectAttempts: Infinity, reconnectMs: 20 }));
+    t.after(async () => { await session.close(); await radio.close(); });
+    await session.open();
+    let rejections = 0;
+    session.on('status', ({ state, message }) => {
+        if (state === 'reconnecting' && message === 'Radio rejected Icom LAN credentials') rejections++;
+    });
+    radio.options.rejectLogin = true;
+    radio.release();
+    await until(() => rejections >= 2, 'retries after temporary login rejection');
+    radio.options.rejectLogin = false;
+    await until(() => session.connected, 'recovery without restarting the session');
+});
+
 test('real UDP reconnects preserve retired transport totals and resets cannot double count or resurrect them', async (t) => {
     const radio = await new IcomPeer().start();
     const session = new IcomSession(radio.config({ reconnectAttempts: 5, reconnectMs: 10 }));
