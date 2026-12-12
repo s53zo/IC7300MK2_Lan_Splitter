@@ -76,7 +76,12 @@ async function run() {
         const js = (code) => window.webContents.executeJavaScript(code, true);
         const click = (id) => js(`document.getElementById(${JSON.stringify(id)}).click()`);
         const nav = (name) => js(`document.querySelector('[data-view="${name}"]').click()`);
-        const capture = async (name) => { await sleep(100); await fs.writeFile(path.join(output, `${name}.png`), (await window.webContents.capturePage()).toPNG()); };
+        const screenshots = [];
+        const capture = async (name, target = window) => {
+            await sleep(100);
+            await fs.writeFile(path.join(output, `${name}.png`), (await target.webContents.capturePage()).toPNG());
+            screenshots.push(`${name}.png`);
+        };
         await window.loadURL(origin + '/login');
         await until(() => js("!document.getElementById('sign-in').disabled && !document.getElementById('setup-fields').hidden"), 'bootstrap sign-in');
         assert.equal(await js('typeof require'), 'undefined'); await capture('01-setup-login');
@@ -199,7 +204,7 @@ async function run() {
             await secondWindow.webContents.executeJavaScript("document.getElementById('username').value='beer';document.getElementById('password').value='wrongpass';document.getElementById('sign-in').click()", true);
             await until(() => secondWindow.webContents.executeJavaScript("!document.getElementById('login-error').hidden && !document.getElementById('sign-in').disabled"), 'invalid radio login error');
             assert.equal(await secondWindow.webContents.executeJavaScript("document.getElementById('password').value"), '');
-            await fs.writeFile(path.join(output, '07-radio-login-error.png'), (await secondWindow.webContents.capturePage()).toPNG());
+            await capture('07-radio-login-error', secondWindow);
             await secondWindow.webContents.executeJavaScript("document.getElementById('password').value='testpass';document.getElementById('sign-in').click()", true);
             await until(() => secondWindow.webContents.executeJavaScript('window.uiReady===true'), 'radio credential sign-in');
             const result = { result: 'pass', interface: 'ordinary HTTPS browser without Node/preload', platform: process.platform, architecture: process.arch,
@@ -207,7 +212,7 @@ async function run() {
                 clients: 2, privateReplies: true, exactAudioAndScope: true, oneUpstreamSession: true, measuredPingAndCache: true,
                 savedVersusActiveSettings: true, perQuery200msAfterRestart: true, perQueryZeroDisablesActualReads: true, perQueryBlankInheritsActualReads: true, reconnectCancellation: true, redactedDiagnosticDownload: true,
                 txStopConfirmationCancellationAndRelease: true, browserCloseKeepsService: true, signOutKeepsService: true, narrowLayout: true,
-                physicalRadioUsed: false, screenshots: (await fs.readdir(output)).filter((name) => name.endsWith('.png')) };
+                physicalRadioUsed: false, screenshots };
             await fs.writeFile(path.join(output, 'result.json'), JSON.stringify(result, null, 2) + '\n'); console.log(JSON.stringify(result));
         } finally { await Promise.allSettled(sockets.map((socket) => new Promise((resolve) => socket.close(resolve)))); }
     } catch (error) {

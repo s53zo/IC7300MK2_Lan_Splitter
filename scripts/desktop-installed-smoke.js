@@ -33,11 +33,15 @@ async function main() {
     } else throw new Error('Native installer smoke runs on Windows/macOS');
     const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('ICOM_') && key !== 'ELECTRON_RUN_AS_NODE'));
     fs.rmSync(path.join(output, 'result.json'), { force: true });
-    const child = spawn(binary, [`--ui-smoke=${output}`], { env, stdio: 'inherit' });
+    const args = [`--ui-smoke=${output}`];
+    const mockKeychain = process.platform === 'darwin' && process.argv.includes('--mock-keychain');
+    if (mockKeychain) args.unshift('--use-mock-keychain');
+    const child = spawn(binary, args, { env, stdio: 'inherit' });
     const timer = setTimeout(() => child.kill('SIGKILL'), 120000);
     try {
         await new Promise((resolve, reject) => { child.on('error', reject); child.on('exit', (code) => code === 0 ? resolve() : reject(new Error(`Installed application smoke failed (${code})`))); });
         const report = JSON.parse(fs.readFileSync(path.join(output, 'result.json'), 'utf8'));
+        if (report.mockKeychain !== mockKeychain) throw new Error('Unexpected credential test backend');
         if (report.result !== 'pass') throw new Error('Missing successful smoke report');
         console.log(JSON.stringify({ installer: path.basename(manifest.installer), installedApplication: true, ...report }));
     } finally { clearTimeout(timer); fs.rmSync(temp, { recursive: true, force: true }); }

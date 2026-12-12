@@ -25,7 +25,13 @@ async function run({ window, controller, outputDirectory, directory, credentialS
     const js = (code) => window.webContents.executeJavaScript(code, true);
     const click = (id) => js(`document.getElementById(${JSON.stringify(id)}).click()`);
     const nav = (name) => js(`document.querySelector('[data-view="${name}"]').click()`);
-    const capture = async (name) => { await sleep(180); const image = await window.webContents.capturePage(); await fs.writeFile(path.join(outputDirectory, `${name}.png`), image.toPNG()); };
+    const screenshots = [];
+    const capture = async (name) => {
+        await sleep(180);
+        const image = await window.webContents.capturePage();
+        await fs.writeFile(path.join(outputDirectory, `${name}.png`), image.toPNG());
+        screenshots.push(`${name}.png`);
+    };
     const radio = await new IcomPeer({ passwordVector: Buffer.from('223f5c31223f583b0000000000000000', 'hex') }).start();
     const peers = [];
     try {
@@ -161,13 +167,14 @@ async function run({ window, controller, outputDirectory, directory, credentialS
         } finally { await reopened.close({ confirmedTx: true }); }
         const report = require('./security').diagnosticReport(controller.getState());
         assert.equal(JSON.stringify(report).includes('testpass'), false);
-        const result = { result: 'pass', platform: process.platform, architecture: process.arch, packaged: require('electron').app.isPackaged,
-            firstRun: true, allSettingsFields: fields.length, nativeCredentialRoundTrip: true, nativeCredentialEncryptedOnDisk: true,
+        const mockKeychain = process.platform === 'darwin' && require('electron').app.commandLine.hasSwitch('use-mock-keychain');
+        const result = { mockKeychain, result: 'pass', platform: process.platform, architecture: process.arch, packaged: require('electron').app.isPackaged,
+            firstRun: true, allSettingsFields: fields.length, nativeCredentialRoundTrip: !mockKeychain, nativeCredentialEncryptedOnDisk: !mockKeychain, credentialAdapterRoundTrip: true, encryptedOnDisk: true,
             clients: 2, upstreamSessions: 1, privateReplies: true, exactAudioAndScope: true, cacheHits: true, measuredPing: true,
             saveWithoutApplying: true, reconnectCancellation: true, txCloseCancellation: true, txCloseConfirmedRelease: true, observedRxTxDisplay: true,
             automaticConnectionOnReopen: true, historyReset: true, narrowLayout: true, redactedDiagnostics: true,
             perCommandCacheDisabled: true, perCommandBlankInherits: true, perCommand200msSavedAndReopened: true, otherQueriesRetainDefaults: true,
-            physicalRadioUsed: false, screenshots: (await fs.readdir(outputDirectory)).filter((name) => name.endsWith('.png')) };
+            physicalRadioUsed: false, screenshots };
         await fs.writeFile(path.join(outputDirectory, 'result.json'), JSON.stringify(result, null, 2) + '\n'); console.log(JSON.stringify(result));
     } finally { await Promise.allSettled(peers.map((p) => p.close())); await radio.close(); }
 }
