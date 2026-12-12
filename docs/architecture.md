@@ -173,3 +173,46 @@ a built-in readline/ANSI terminal interface, with an explicitly owner-only,
 unencrypted credential file. Metrics/history are bounded session memory, not a
 persistent monitoring database. Existing heartbeat replies provide ping RTT;
 reading the interface creates no additional radio probes or upstream session.
+
+## Interface ownership and recovery
+
+The CLI exports the same status API as before. Both the CLI and the application
+controller now depend on `src/status.js`. It projects live service state and
+combines retired counters by query key, including elapsed service time and
+telemetry invalidations. Only the current service supplies live gauges.
+`AppController.retireService` captures the final totals once on Stop, reconnect
+or failed startup. Reset clears both generations of counters. The controller
+owns the 900-point history, event log, and separate active and saved settings.
+
+Desktop startup obtains the profile lock and loads storage before registering
+renderer requests. Automatic connection starts after the window is available.
+A browser or desktop snapshot can retry incomplete form initialization. The
+web bridge keeps its CSRF token in memory and the server checks the session
+again when the request body finishes. Logout and credential changes invalidate
+other in-progress uploads before dispatch. Already dispatched work can finish.
+
+`SettingsStore` serializes load, recovery and save. It checks the next rollback
+journal will fit the 64 KiB private-file limit. The atomic profile rename
+commits the credential pair. Failed deletion of obsolete recovery files produces
+a warning, keeps the coherent pair readable and prevents another write until
+cleanup succeeds. The protected backup can retain an earlier credential until
+then. The transaction handles process interruption. Power-loss durability
+would require additional filesystem guarantees. Password imports read a
+regular file through one bounded descriptor. Import paths are never followed
+when reopening a saved profile.
+
+## Protocol failure boundaries
+
+The broker validates mode and state replies used for safety against the actual
+upstream request. Malformed samples leave the original deadline running.
+A rejected owner PTT stop still returns a negative reply and starts reserved
+cleanup. Failure to confirm receive state keeps the outcome uncertain.
+
+Each upstream control and CI-V stream independently allows up to 512 outstanding
+datagrams and 256 KiB. Saturation fails that association. A synchronous failure
+can close streams before a heartbeat, login or handshake finishes. The affected
+continuations stop before submitting further work. Audio has separate limits.
+Each downstream client retains up to 64 grant and 64 release identities across
+media generations for at most the token timeout for duplicate matching. Late
+duplicates outside this window are a residual limitation. The media history
+contains request hashes, generation numbers and timestamps.

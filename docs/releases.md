@@ -15,7 +15,7 @@ Windows adds a Start menu shortcut, and the Mac disk image provides a drag-to-
 Applications shortcut. Linux `.tar.gz` executables open the keyboard interface
 when launched interactively; `--tui` selects it explicitly.
 
-Desktop uses pinned Electron 45.2.3 and electron-builder 26.18.0. Windows x64
+Desktop uses pinned Electron 45.7.0 and electron-builder 26.18.0. Windows x64
 requires a vendor-supported Windows 10/Server 2016 or newer; Mac builds declare
 macOS 13.5 minimum. Native runners validate current OS versions, not every older
 supported release. Password protection uses DPAPI/Keychain-backed encryption on

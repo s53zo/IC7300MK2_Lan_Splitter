@@ -137,7 +137,8 @@ npm ci
 npm run lint
 npm run check
 npm test
-npm pack --dry-run
+npm run test:package
+npm run test:snapshots
 npm run test:capacity -- 16 2000
 ```
 
@@ -147,6 +148,7 @@ synthetic radio on loopback. It measures the specified workload, not maximum LAN
 capacity or RF quality. Source checkouts include the
 test fixtures required by that command.
 
+- [December engineering review, findings and verification](docs/audits/2026-12-12/README.md)
 - [Architecture and protocol behavior](docs/architecture.md)
 - [Configuration, service installation, and troubleshooting](docs/operations.md)
 - [Validation and interoperability](docs/validation.md)

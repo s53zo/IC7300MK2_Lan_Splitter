@@ -1,5 +1,7 @@
 # Validation record
 
+See the [December review](audits/2026-12-12/README.md) for updated measurements, advisories and platform limits. Earlier results below describe their original revisions.
+
 Recorded 2026-11-07; physical-radio evidence added 2026-11-08. Local macOS/x64 tests used Node.js 22.23.4 and 26.13.0. Synthetic tests and native
 application packet interoperability pass within the coverage below. This is not
 a claim that every client, operating system, firmware revision or physical TX
@@ -13,13 +15,14 @@ npm run lint
 npm run check
 npm test
 npm audit
-npm pack --dry-run
+npm run test:package
+npm run test:snapshots
 npm run test:capacity -- 32 2000
 npm run test:capacity -- 128 5000
 node scripts/wfweb-smoke.js --run --binary ../wfweb/wfweb
 ```
 
-`npm ci` installs development lint tooling only. Runtime has no package
+`npm ci` installs lint and desktop development tools. Runtime has no package
 dependencies. `check` runs Node syntax checks; ESLint provides static linting.
 The source is plain JavaScript, with no compiler/typecheck stage. These checks do
 not establish protocol correctness by themselves.
