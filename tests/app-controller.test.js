@@ -375,3 +375,27 @@ test('profile lock failure also prevents writes', async () => {
     await assert.rejects(c.saveSettings(valid()), /Profile in use/);
     await c.close();
 });
+
+test('retired telemetry keeps counts and elapsed time without retaining live samples', async (t) => {
+    const { controller: c, services } = await setup(t);
+    await c.saveSettings(valid()); await c.start();
+    function sample(service, polls) {
+        service.metrics.elapsedMs = polls * 100;
+        service.broker.telemetrySnapshot = () => ({ enabled: true, invalidations: polls,
+            querySettings: [{ key: '1502', rfPolls: polls, polling: true, fresh: true, sampleAgeMs: 42, inFlightOrQueued: true }] });
+    }
+    sample(services[0], 5);
+    await c.stop();
+    const row = c.getState().status.telemetry.querySettings[0];
+    assert.equal(row.rfPolls, 5);
+    assert.equal(row.fresh, false);
+    assert.equal(row.inFlightOrQueued, false);
+    assert.equal(row.sampleAgeMs, null);
+    await c.start(); sample(services[1], 1);
+    const status = c.getState().status;
+    assert.equal(status.metrics.elapsedMs, 600);
+    assert.equal(status.telemetry.querySettings[0].rfPolls, 6);
+    assert.equal(status.telemetry.invalidations, 6);
+    await c.stop(); c.resetStatistics();
+    assert.equal(c.getState().status.telemetry, null);
+});

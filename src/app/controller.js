@@ -3,47 +3,12 @@ const { EventEmitter } = require('node:events');
 const os = require('node:os');
 const path = require('node:path');
 const { Splitter } = require('../splitter');
-const { statusSnapshot } = require('../cli');
+const { accumulatedStatus } = require('../status');
 const { FIELDS, defaults, normalize, validate } = require('./settings');
 const { SettingsStore, defaultDirectory } = require('./store');
 const { acquireLock } = require('./lock');
 const copy = (value) => JSON.parse(JSON.stringify(value));
 const clean = (value, max = 80) => [...String(value || '')].filter((char) => { const code = char.charCodeAt(0); return code >= 32 && (code < 127 || code > 159); }).join('').slice(0, max);
-const CACHE_COUNTS = ['requests', 'hits', 'misses', 'coalesced', 'invalidations'];
-function sumObjects(a = {}, b = {}, gauges = []) {
-    a ??= {}; b ??= {};
-    const out = { ...a, ...b };
-    for (const key of new Set([...Object.keys(a), ...Object.keys(b)])) {
-        if (gauges.includes(key)) { out[key] = b[key] || 0; continue; }
-        if (typeof (a[key] ?? b[key]) === 'number') out[key] = (a[key] || 0) + (b[key] || 0);
-        else if (a[key] && b[key] && typeof a[key] === 'object' && !Array.isArray(a[key])) out[key] = sumObjects(a[key], b[key]);
-    }
-    return out;
-}
-function combineCache(a, b) {
-    const out = { ...(b || a || { enabled: true, entries: 0, ttlMs: {} }) };
-    for (const key of CACHE_COUNTS) out[key] = (a?.[key] || 0) + (b?.[key] || 0);
-    out.byQuery = sumObjects(a?.byQuery, b?.byQuery);
-    if (!b) out.entries = 0;
-    return out;
-}
-function combineMetrics(a, b) {
-    if (!a && !b) return null;
-    const out = { ...(b || a) };
-    for (const key of ['physicalTotal', 'physicalSendErrors', 'radioTimeouts', 'oneWayDispatches', 'responses', 'evictions', 'suppressedQueuedReads']) out[key] = (a?.[key] || 0) + (b?.[key] || 0);
-    for (const key of ['physical', 'reasons', 'invalidationEntries', 'cacheHits', 'byQuery']) out[key] = sumObjects(a?.[key], b?.[key]);
-    out.transport = Object.fromEntries([...new Set([...Object.keys(a?.transport || {}), ...Object.keys(b?.transport || {})])]
-        .map((role) => [role, sumObjects(a?.transport?.[role], b?.transport?.[role], ['outstandingBytes', 'outstandingSends'])]));
-    for (const key of ['logical', 'eligible']) out[key] = sumObjects(a?.[key], b?.[key], ['active', 'queued', 'inFlight']);
-    out.timings = {};
-    for (const name of new Set([...Object.keys(a?.timings || {}), ...Object.keys(b?.timings || {})])) {
-        const x = a?.timings?.[name], y = b?.timings?.[name];
-        out.timings[name] = { ...(y || x), count: (x?.count || 0) + (y?.count || 0), sumMs: (x?.sumMs || 0) + (y?.sumMs || 0),
-            maxMs: Math.max(x?.maxMs || 0, y?.maxMs || 0), atLeast350Ms: (x?.atLeast350Ms || 0) + (y?.atLeast350Ms || 0),
-            buckets: (y?.buckets || x.buckets).map((_, i) => (x?.buckets?.[i] || 0) + (y?.buckets?.[i] || 0)) };
-    }
-    return out;
-}
 class AppController extends EventEmitter {
     constructor({ directory = defaultDirectory(), credentialStore, createSplitter = (options) => new Splitter(options), now = () => Date.now(),
         sampleMs = 1000, lock = acquireLock } = {}) {
@@ -56,7 +21,7 @@ class AppController extends EventEmitter {
         this.activeValues = null; this.activePassword = null;
         this.firstRun = true; this.lastError = null; this.connecting = false; this.closed = false;
         this.statisticsStartedAt = this.createdAt;
-        this.service = null; this.history = []; this.events = []; this.totals = { cache: null, metrics: null, admission: null };
+        this.service = null; this.history = []; this.events = []; this.totals = {};
         this.rates = { requestsPerSecond: 0, radioPerSecond: 0, hitsPerSecond: 0 };
         this.latency = { pingMs: null, pingUpdatedAt: null, pingStale: true, responseMs: null, queueMs: null };
         this.revision = 0; this.operations = Promise.resolve(); this.saves = Promise.resolve();
@@ -185,13 +150,8 @@ class AppController extends EventEmitter {
             }
             if (this.service) {
                 await this.service.close().catch(() => {});
-                const raw = statusSnapshot(this.service);
-                this.totals.cache = combineCache(this.totals.cache, raw.cache);
-                this.totals.metrics = combineMetrics(this.totals.metrics, raw.metrics);
-                this.totals.admission = sumObjects(this.totals.admission, raw.admission);
             }
-            this.service = null; this.activeValues = null; this.activePassword = null;
-            await this.releaseRadio?.(); this.releaseRadio = null;
+            await this.retireService(this.service);
         } finally { this.connecting = false; this.sample(); }
         return this.getState();
     }
@@ -227,14 +187,7 @@ class AppController extends EventEmitter {
         let releaseConfirmed;
         try { releaseConfirmed = await request.closing; }
         catch { releaseConfirmed = false; }
-        if (request.service && this.service === request.service) {
-            const raw = statusSnapshot(request.service);
-            this.totals.cache = combineCache(this.totals.cache, raw.cache);
-            this.totals.metrics = combineMetrics(this.totals.metrics, raw.metrics);
-            this.totals.admission = sumObjects(this.totals.admission, raw.admission);
-            this.service = null; this.activeValues = null; this.activePassword = null;
-            await this.releaseRadio?.(); this.releaseRadio = null;
-        }
+        if (request.service) await this.retireService(request.service);
         if (this.stopRequest === request) this.stopRequest = null;
         this.connecting = false;
         if (request.activeTx && !releaseConfirmed) {
@@ -270,7 +223,7 @@ class AppController extends EventEmitter {
         return this.closing;
     }
     resetStatistics() {
-        this.totals = { cache: null, metrics: null, admission: null };
+        this.totals = {};
         this.service?.broker.resetStatistics();
         const streams = [...Object.values(this.service?.session || {}),
             ...[...(this.service?.server.clients.values() || [])].flatMap((client) => Object.values(client.streams || {}))];
@@ -290,15 +243,20 @@ class AppController extends EventEmitter {
         this.emit('snapshot', state);
         return state;
     }
+    async retireService(service) {
+        if (this.service !== service) return;
+        if (service) {
+            const { cache, metrics, admission, telemetry } = this.rawState();
+            this.totals = { cache, metrics, admission, telemetry };
+        }
+        this.service = null;
+        this.activeValues = null;
+        this.activePassword = null;
+        await this.releaseRadio?.();
+        this.releaseRadio = null;
+    }
     rawState() {
-        const raw = this.service ? statusSnapshot(this.service) : {
-            radio: { state: 'stopped', connected: false }, broker: { ready: false, queueDepth: 0, pending: false, txOwned: false },
-            nativeClients: { active: 0, authenticated: 0, preAuth: 0, granted: 0, civReady: 0, audioReady: 0 }, connectedUpstreamSessions: 0,
-            admission: { preAuthExpired: 0, preAuthEvictions: 0, resourceRejects: 0 }, cache: null, metrics: null,
-        };
-        raw.cache = combineCache(this.totals.cache, raw.cache); raw.metrics = combineMetrics(this.totals.metrics, raw.metrics);
-        raw.admission = sumObjects(this.totals.admission, raw.admission);
-        return raw;
+        return accumulatedStatus(this.totals, this.service);
     }
     clientRows() {
         const owner = this.service?.broker.owner;
