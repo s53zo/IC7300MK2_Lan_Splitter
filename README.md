@@ -130,6 +130,19 @@ Physical MK2 checks with two clients have passed for shared tuning, audio/scope,
 token renewal and five PTT handover cycles. These are protocol/state checks; RF
 power and audio quality were not measured. See [hardware evidence](docs/validation.md#physical-mk2-record--2026-11-08).
 
+### Return to the local microphone
+
+Set `ICOM_RESTORE_LOCAL_MIC=1` in the splitter process environment and restart
+to enable this option (off by default). On an IC-7300MK2 at CI-V address B6,
+after confirming receive on startup, reconnect or transmit lease release
+(including loss of the transmitting client), the splitter reads DATA OFF MOD.
+If still LAN, it restores the last observed MIC, MIC+USB or MIC+ACC selection
+and checks the result before admitting another transmitter. The fallback is
+MIC. It leaves DATA MOD and all non-LAN selections unchanged.
+
+Clients must select LAN for each remote voice transmission. Leave this option
+off for clients that assume LAN remains selected between transmissions.
+
 ## Development and evidence
 
 ```sh

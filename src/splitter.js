@@ -18,7 +18,10 @@ class Splitter extends EventEmitter {
             const address = this.session.advertisedAddress;
             if (address > 0 && address < 0xe0) this.server.options.radioAddress = address;
         });
-        this.broker = new Broker(this.session, this.server, options.broker);
+        this.broker = new Broker(this.session, this.server, {
+            restoreLocalMic: process.env.ICOM_RESTORE_LOCAL_MIC === '1',
+            ...options.broker,
+        });
         this.session.on('status', (status) => this.emit('status', status));
         this.broker.on('diagnostic', (status) => this.emit('diagnostic', status));
         this.broker.on('ready', () => this.emit('ready'));

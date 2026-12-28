@@ -21,6 +21,10 @@ class Radio extends EventEmitter {
   }
   respond(bytes = this.commands.at(-1)) {
     let payload = [0xfb];
+    if (bytes.subarray(4, 8).equals(Buffer.from([0x1a, 5, 0, 0x84]))) {
+      if (bytes.length === 9) payload = [0x1a, 5, 0, 0x84, this.input ?? 0];
+      else if (!this.ignoreMicWrite) this.input = bytes[8];
+    }
     if (bytes[4] === 3) payload = [3, 0, 0x40, 7, 0x14, 0];
     if (bytes[4] === 4) payload = [4, this.mode, 1];
     if (bytes[4] === 0x1c && bytes[5] === 0) {
@@ -584,4 +588,55 @@ test('statistics reset during a deferred stop preserves delivery without importi
   assert.equal(server.sent.filter((r) => r.bytes[4] === 0xfb).length, 1);
   assert.equal(broker.metricsSnapshot().logical.active, 0);
   assert.equal(broker.metricsSnapshot().logical.completed, 0);
+});
+
+for (const stop of ['PTT off', 'disconnect']) {
+  test('restore local MIC after confirmed RX on ' + stop, async (t) => {
+    const { radio, server, broker, a, send } = await setup(t, { restoreLocalMic: true });
+    send(a, [0x1a, 5, 0, 0x84, 5]);
+    send(a, [0x1c, 0, 1]);
+    await tick();
+    assert.equal(radio.input, 5);
+    assert.equal(radio.ptt, true);
+    if (stop === 'disconnect') server.emit('disconnect', a);
+    else send(a, [0x1c, 0, 0]);
+    await tick();
+    assert.equal(broker.owner, null);
+    assert.equal(radio.input, 0);
+    assert.deepEqual(radio.commands.slice(-4).map(b => [...b.subarray(4, -1)]), [
+      [0x1c, 0], [0x1a, 5, 0, 0x84], [0x1a, 5, 0, 0x84, 0], [0x1a, 5, 0, 0x84],
+    ]);
+  });
+}
+
+test('reconnect repairs LAN but leaves other inputs alone', async (t) => {
+  const { radio, broker } = await setup(t, { restoreLocalMic: true });
+  for (const input of [5, 4, 3, 2, 1, 0]) {
+    radio.input = input;
+    await broker.synchronize();
+    assert.equal(radio.input, input === 5 ? 0 : input);
+  }
+});
+
+test('failed MIC readback prevents reporting a successful release', async (t) => {
+  const { radio, broker } = await setup(t, { restoreLocalMic: true });
+  radio.input = 5;
+  radio.ignoreMicWrite = true;
+  assert.equal(await broker.release(), false);
+  assert.match(radio.failure.message, /MIC restoration/);
+  assert.equal(broker.ready, false);
+});
+
+test('preserve the observed combined local mic input across LAN TX', async (t) => {
+  const { radio, a, send } = await setup(t, { restoreLocalMic: true });
+  for (const input of [3, 4]) {
+    radio.input = input;
+    send(a, [0x1a, 5, 0, 0x84]);
+    send(a, [0x1a, 5, 0, 0x84, 5]);
+    send(a, [0x1c, 0, 1]);
+    await tick();
+    send(a, [0x1c, 0, 0]);
+    await tick();
+    assert.equal(radio.input, input);
+  }
 });

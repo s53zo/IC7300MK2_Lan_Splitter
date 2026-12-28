@@ -35,6 +35,8 @@ class FrameParser {
   }
 }
 
+const dataOffMod = Buffer.from([0x1a, 5, 0, 0x84]);
+
 function frame(address, payload) { return Buffer.from([0xfe, 0xfe, address, controller, ...payload, 0xfd]); }
 
 // Only positively identified reads may run while somebody else owns TX. All
@@ -307,12 +309,13 @@ class Broker extends EventEmitter {
     const generation = this.generation;
     try {
       // A fresh association prevents stale acknowledgements from earlier
-      // sessions confirming these cleanup commands. No mode/routing changes.
+      // sessions confirming these cleanup commands.
       await this.internal([0x1c, 0, 0], false, false, 'startup', generation);
       await this.stopKeyer(false, 'startup', generation);
       await this.stopInitiators(false, 'startup', generation);
       const result = await this.internal([0x1c, 0], false, false, 'startup', generation);
       if (result[6] !== 0) throw new Error('Radio has not confirmed receive state');
+      await this.restoreLocalMic('startup', generation);
       // Output subscriptions belong to the splitter. One client turning off
       // its waterfall must not stop the stream for all other clients.
       await this.internal([0x27, 0x10, 1], false, false, 'startup', generation);
@@ -330,6 +333,20 @@ class Broker extends EventEmitter {
     } catch (error) {
       if (generation === this.generation && this.session.connected) this.reset(error);
     }
+  }
+
+  async restoreLocalMic(purpose, generation) {
+    // MK2 CI-V 1A 05 0084 is DATA OFF MOD. Never touch DATA MOD (0085).
+    if (!this.options.restoreLocalMic || this.options.address !== 0xb6) return;
+    const parameter = dataOffMod;
+    const query = () => this.internal(parameter, false, true, purpose, generation);
+    const reply = await query();
+    if (reply.length !== 10 || reply[8] > 5) throw new Error('Invalid DATA OFF MOD reply');
+    if (reply[8] !== 5) return;
+    const target = this.localMicInput ?? 0;
+    await this.internal([...parameter, target], false, true, purpose, generation);
+    const verified = await query();
+    if (verified.length !== 10 || verified[8] !== target) throw new Error('Local MIC restoration not confirmed');
   }
 
   assertSession(generation) {
@@ -584,6 +601,14 @@ class Broker extends EventEmitter {
       }
       if (!item.policy.read) this.clearReadEntries('mutation_outcome');
       if (cmd !== 0xfa && cmd !== 0xfb) { this.telemetry.observe(item, bytes, telemetryBefore); this.rememberReply(item, bytes); }
+      // Preserve the last observed MIC, MIC+USB or MIC+ACC choice. PiRO
+      // skips its own restore if the source is no longer LAN at PTT off.
+      if (this.options.restoreLocalMic && this.options.address === 0xb6 && cmd !== 0xfa) {
+        const setting = item.policy.read ? bytes : item.bytes;
+        if (setting.length === 10 && setting.subarray(4, 8).equals(dataOffMod) && setting[8] < 5) {
+          this.localMicInput = [3, 4].includes(setting[8]) ? setting[8] : 0;
+        }
+      }
       if (item.internal) {
         if (cmd === 0xfa && !item.allowNG) item.reject(new Error('Radio rejected safety/query command'));
         else item.resolve(bytes);
@@ -700,6 +725,7 @@ class Broker extends EventEmitter {
         if (generation !== this.generation || !this.session.connected) return false;
         const result = await this.internal([0x1c, 0], false, true, 'release', generation);
         if (result[6] !== 0) throw new Error('Radio has not confirmed TX release');
+        await this.restoreLocalMic('release', generation);
         if (generation !== this.generation || !this.session.connected) return false;
         this.owner = null;
         this.lease = null;
